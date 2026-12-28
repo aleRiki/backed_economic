@@ -26,7 +26,6 @@ export class AccountsController {
   @Auth(Role.USER)
   @Get()
   findAll(@ActiveUser() user: any) {
-    console.log(user, 'usuario desde el controlador de accounts');
     return this.accountsService.findByUser(user.id);
   }
   @Auth(Role.USER)

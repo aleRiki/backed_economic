@@ -7,8 +7,18 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Card } from './entities/card.entity';
 import { Account } from 'src/accounts/entities/account.entity';
+import { soloDuenio } from 'src/common/access/solo-duenio';
 import { CreateCardDto } from './dto/create-card.dto';
 import { UpdateCardDto } from './dto/update-card.dto';
+import { marcaDe, ultimasCuatro } from './marca';
+
+/** Lo que se guarda del número recibido: sus cuatro últimas cifras y la marca. */
+const datosDe = ({ number, marca }: UpdateCardDto, actual?: Card) => {
+  const ultimas = number ? ultimasCuatro(number) : actual?.number;
+  const deducida = number && number.length > 4 ? marcaDe(number) : null;
+  const anterior = ultimas === actual?.number ? actual?.marca : null;
+  return { number: ultimas, marca: deducida ?? marca ?? anterior ?? null };
+};
 
 @Injectable()
 export class CardService {
@@ -18,12 +28,12 @@ export class CardService {
     private readonly accountRepository: Repository<Account>,
   ) {}
 
-  async createForUser(dto: CreateCardDto, userId: number) {
+  private async accountForUser(accountId: number, userId: number) {
     const account = await this.accountRepository
       .createQueryBuilder('account')
       .leftJoin('account.owner', 'owner')
       .leftJoin('account.users', 'users')
-      .where('account.id = :accountId', { accountId: dto.account })
+      .where('account.id = :accountId', { accountId })
       .andWhere('(owner.id = :userId OR users.id = :userId)', { userId })
       .getOne();
 
@@ -31,11 +41,13 @@ export class CardService {
       throw new ForbiddenException('No access to this account.');
     }
 
-    if (!account)
-      throw new ForbiddenException('Account does not belong to this user.');
+    return account;
+  }
 
+  async createForUser(dto: CreateCardDto, userId: number) {
+    const account = await this.accountForUser(dto.account, userId);
     const card = this.cardRepository.create({
-      number: dto.number,
+      ...datosDe(dto),
       account,
       balance: Number(account.balance),
     });
@@ -52,6 +64,7 @@ export class CardService {
       .select([
         'card.id',
         'card.number',
+        'card.marca',
         'card.balance',
         'account.id',
         'account.name',
@@ -83,12 +96,21 @@ export class CardService {
   }
   async updateForUser(id: number, dto: UpdateCardDto, userId: number) {
     const card = await this.findOneForUser(id, userId);
-    Object.assign(card, dto);
-    return this.cardRepository.save(card);
+    if (dto.account && dto.account !== card.account.id) {
+      soloDuenio(card.account, userId);
+      card.account = await this.accountForUser(dto.account, userId);
+    }
+    // Solo lo que cambia: guardar la tarjeta entera pisaría un gasto simultáneo.
+    await this.cardRepository.update(id, {
+      ...((dto.number || dto.marca) && datosDe(dto, card)),
+      account: { id: card.account.id },
+    });
+    return this.findOneForUser(id, userId);
   }
 
   async removeForUser(id: number, userId: number) {
     const card = await this.findOneForUser(id, userId);
+    soloDuenio(card.account, userId);
     return this.cardRepository.softRemove(card);
   }
 }

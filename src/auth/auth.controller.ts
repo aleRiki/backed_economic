@@ -1,37 +1,36 @@
 import {
-  applyDecorators,
   Body,
   Controller,
   Get,
   HttpCode,
   HttpStatus,
   Post,
-  Request,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
+import { ActiveUser } from 'src/common/active-user/active-user.decorator';
+import type { ActiveUserInterface } from 'src/common/interfaces/active-user.interface';
+import { AuthService } from './auth.service';
+import { Auth } from './decorators/auth.decorators';
+import { Public } from './decorators/public.decorator';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
-import { AuthService } from './auth.service';
-
 import { Role } from './enums/role.enum';
-import { Roles } from './decorators/roles.decorator';
-import { AuthGuard } from './auth.guard';
-import { RolesGuard } from './guard/roles.guard';
-import { Auth } from './decorators/auth.decorators';
-
-interface RequestWithUser extends Request {
-  user: { email: string; role: string };
-}
 
 @Controller('auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
+  @Public()
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Post('register')
   register(@Body() registerDto: RegisterDto) {
     return this.authService.register(registerDto);
   }
 
+  @Public()
+  @UseGuards(ThrottlerGuard)
   @HttpCode(HttpStatus.OK)
   @Post('login')
   login(@Body() loginDto: LoginDto) {
@@ -39,20 +38,14 @@ export class AuthController {
   }
 
   @Get('profile')
-  @Roles(Role.USER)
-  @UseGuards(AuthGuard, RolesGuard)
-  profile(
-    @Request()
-    req: RequestWithUser,
-  ) {
-    return req.user;
+  @Auth(Role.USER)
+  profile(@ActiveUser() user: ActiveUserInterface) {
+    return user;
   }
+
   @Get('profile2')
   @Auth(Role.ADMIN)
-  profile2(
-    @Request()
-    req: RequestWithUser,
-  ) {
-    return req.user;
+  profile2(@ActiveUser() user: ActiveUserInterface) {
+    return user;
   }
 }

@@ -1,4 +1,5 @@
-import { IsArray, IsEnum, IsNumber, IsOptional, IsString } from 'class-validator';
+import { IsArray, IsEnum, IsNotEmpty, IsNumber, IsOptional, IsString, Max, Min } from 'class-validator';
+import { IMPORTE_MAXIMO, Recortado } from 'src/common/dto-comunes';
 
 export enum TypeAccountEnum {
   PERSONAL = 'personal',
@@ -9,10 +10,14 @@ export class CreateAccountDto {
   @IsString()
   name: string;
 
+  @Recortado()
   @IsString()
+  @IsNotEmpty()
   type: string;
 
   @IsNumber()
+  @Min(-IMPORTE_MAXIMO)
+  @Max(IMPORTE_MAXIMO)
   balance: number;
 
   @IsEnum(TypeAccountEnum)

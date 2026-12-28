@@ -1,4 +1,5 @@
 import { Account } from 'src/accounts/entities/account.entity';
+import { recorte, type Marca } from 'src/card/marca';
 import { Presupuesto } from 'src/presupuesto/entities/presupuesto.entity';
 import { Transaction } from 'src/transaction/entities/transaction.entity';
 import {
@@ -14,8 +15,11 @@ import {
 export class Card {
   @PrimaryGeneratedColumn()
   id: number;
-  @Column()
+  /** Solo las cuatro últimas cifras; el recorte cubre las guardadas antes completas. */
+  @Column({ type: 'varchar', transformer: recorte })
   number: string;
+  @Column({ type: 'varchar', length: 12, nullable: true })
+  marca: Marca | null;
   @ManyToOne(() => Account, (account) => account.id)
   account: Account;
   @DeleteDateColumn()

@@ -1,21 +1,19 @@
-import { Transform } from 'class-transformer';
-import { IsEmail, IsEnum, IsOptional, IsString, MinLength } from 'class-validator';
-import { Role } from '../enums/role.enum';
+import { IsOptional, IsString, MinLength } from 'class-validator';
+import { Clave, Correo } from 'src/common/dto-comunes';
 
 export class RegisterDto {
   @IsString()
   @MinLength(1)
   name: string;
 
-  @IsEmail()
+  @Correo()
   email: string;
 
-  @IsEnum(Role)
-  @IsOptional()
-  rol?: Role;
-
+  /** La web y la app lo envían; se acepta por compatibilidad y se ignora. */
   @IsString()
-  @MinLength(6)
-  @Transform(({ value }) => value.trim())
+  @IsOptional()
+  rol?: string;
+
+  @Clave()
   password: string;
 }

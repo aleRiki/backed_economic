@@ -1,9 +1,13 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, In } from 'typeorm';
+import { EntityManager, Repository, In } from 'typeorm';
 
 import { Presupuesto } from './entities/presupuesto.entity';
-import { Card } from 'src/card/entities/card.entity';
+import { AccessService } from 'src/common/access/access.service';
+import { centavos } from 'src/common/centavos';
+import { conCreador, soloCreador } from 'src/common/access/solo-creador';
+import { bloquear } from 'src/common/access/bloquear';
+import { parteDe, registrarUso, usadoDe } from './uso';
 import { User } from 'src/users/entities/user.entity';
 
 import { CreatePresupuestoDto } from './dto/create-presupuesto.dto';
@@ -17,25 +21,26 @@ export class PresupuestoService {
   constructor(
     @InjectRepository(Presupuesto)
     private readonly presupuestoRepository: Repository<Presupuesto>,
-    @InjectRepository(Card)
-    private readonly cardRepository: Repository<Card>,
+    private readonly access: AccessService,
     @InjectRepository(User)
     private readonly userRepository: Repository<User>,
     private readonly transactionService: TransactionService,
   ) {}
 
   async create(dto: CreatePresupuestoDto, currentUser: User) {
-    const card = await this.cardRepository.findOne({ where: { id: dto.cardId } });
-    if (!card) {
-      throw new NotFoundException(`Card con ID ${dto.cardId} no encontrada`);
-    }
+    const card = await this.access.card(dto.cardId, currentUser.id);
 
     let users: User[] = [];
     if (dto.userIds && dto.userIds.length > 0) {
-      users = await this.userRepository.find({ where: { id: In(dto.userIds) } });
+      users = await this.userRepository.find({
+        where: { id: In(dto.userIds) },
+      });
     }
 
-    users.push(currentUser);
+    // Desde la base: `users` tiene cascade y guardaría los datos de la sesión.
+    users.push(
+      await this.userRepository.findOneByOrFail({ id: currentUser.id }),
+    );
 
     const presupuesto = this.presupuestoRepository.create({
       name: dto.name,
@@ -44,6 +49,7 @@ export class PresupuestoService {
       porcentajeCumplido: 0,
       card: card,
       users: users,
+      creadorId: currentUser.id,
     });
 
     return this.presupuestoRepository.save(presupuesto);
@@ -57,66 +63,77 @@ export class PresupuestoService {
     });
   }
 
-  async findOne(id: number, currentUser: User): Promise<Presupuesto> {
-    const presupuesto = await this.presupuestoRepository.findOne({
-      where: { id, users: { id: currentUser.id } },
+  async findOne(
+    id: number,
+    currentUser: User,
+    em: EntityManager = this.presupuestoRepository.manager,
+  ): Promise<Presupuesto> {
+    // El acceso va aparte: filtrar aquí por usuario cargaría solo a ese miembro
+    // y, al guardar, los demás perderían el presupuesto.
+    await this.access.presupuesto(id, currentUser.id, em);
+    return em.findOneOrFail(Presupuesto, {
+      where: { id },
       relations: ['card', 'users', 'metas'],
     });
-
-    if (!presupuesto) {
-      throw new NotFoundException(`Presupuesto con id ${id} no encontrado para este usuario`);
-    }
-
-    return presupuesto;
   }
 
   async update(id: number, dto: UpdatePresupuestoDto, currentUser: User) {
-    const presupuesto = await this.findOne(id, currentUser);
+    return this.presupuestoRepository.manager.transaction(async (em) => {
+      await bloquear(em, Presupuesto, id);
+      const presupuesto = await this.findOne(id, currentUser, em);
+      const anterior = presupuesto.porcentajeCumplido;
+      const usado = usadoDe(presupuesto);
 
-    const oldPorcentaje = Number(presupuesto.porcentajeCumplido);
-    const newPorcentaje = dto.porcentajeCumplido !== undefined ? Number(dto.porcentajeCumplido) : oldPorcentaje;
+      // Un miembro puede reenviar la tarjeta actual aunque no sea suya.
+      if (dto.cardId && dto.cardId !== presupuesto.card?.id) {
+        presupuesto.card = await this.access.card(
+          dto.cardId,
+          currentUser.id,
+          em,
+        );
+      }
 
-    if (dto.cardId) {
-      const card = await this.cardRepository.findOne({ where: { id: dto.cardId } });
-      if (!card) throw new NotFoundException(`Card con ID ${dto.cardId} no encontrada`);
-      presupuesto.card = card;
-    }
+      if (dto.userIds) {
+        presupuesto.users = await em.find(User, {
+          where: { id: In(conCreador(presupuesto, dto.userIds)) },
+        });
+      }
 
-    if (dto.userIds) {
-      presupuesto.users = await this.userRepository.find({ where: { id: In(dto.userIds) } });
-    }
+      // Lo no enviado llega como `undefined`.
+      const porcentaje = Math.round(dto.porcentajeCumplido ?? anterior);
+      Object.assign(presupuesto, dto, {
+        presupuesto: dto.presupuesto ?? presupuesto.presupuesto,
+        name: dto.name ?? presupuesto.name,
+        porcentajeCumplido: porcentaje,
+      });
 
-    Object.assign(presupuesto, dto);
+      // Reenviar el mismo porcentaje no es un avance.
+      const objetivo =
+        porcentaje === anterior ? usado : parteDe(presupuesto, porcentaje);
+      registrarUso(presupuesto, objetivo);
 
-    const saved = await this.presupuestoRepository.save(presupuesto);
-
-    if (newPorcentaje > oldPorcentaje && presupuesto.card) {
-      const delta = newPorcentaje - oldPorcentaje;
-      const amount = (delta / 100) * Number(presupuesto.presupuesto);
-
-      if (amount > 0) {
-        try {
-          await this.transactionService.create({
+      const amount = centavos(objetivo - usado);
+      if (amount > 0 && presupuesto.card) {
+        await this.transactionService.createForUser(
+          {
             transactionType: TransactionType.WITHDRAW,
             amount,
             description: `Avance de presupuesto: ${presupuesto.name}`,
             cardId: presupuesto.card.id,
             category: TransactionCategory.OTHER_EXPENSE,
-            skipBalanceCheck: true,
-          });
-        } catch (error) {
-          throw new BadRequestException(
-            `No se pudo crear la transacción para el avance del presupuesto: ${error.message}`,
-          );
-        }
+          },
+          currentUser.id,
+          em,
+        );
       }
-    }
 
-    return saved;
+      return em.save(presupuesto);
+    });
   }
 
   async remove(id: number, currentUser: User) {
     const presupuesto = await this.findOne(id, currentUser);
+    soloCreador(presupuesto, currentUser.id);
     return this.presupuestoRepository.remove(presupuesto);
   }
 }

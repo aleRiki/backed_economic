@@ -1,7 +1,7 @@
 import { Card } from "src/card/entities/card.entity";
 import { User } from "src/users/entities/user.entity";
 import { Meta } from "src/metas/entities/meta.entity";
-import { Column, Entity, ManyToMany, ManyToOne, OneToMany, PrimaryGeneratedColumn, JoinTable } from "typeorm";
+import { Column, Entity, ManyToMany, ManyToOne, OneToMany, PrimaryGeneratedColumn, JoinColumn, JoinTable } from "typeorm";
 
 @Entity('presupuestos')
 export class Presupuesto {
@@ -19,6 +19,10 @@ export class Presupuesto {
 
   @Column({ default: 0 })
   porcentajeCumplido: number;
+
+  /** Importe gastado; `null` en los presupuestos que solo tienen porcentaje. */
+  @Column({ type: 'decimal', precision: 12, scale: 2, nullable: true })
+  usado: number | null;
 
   // 🔹 Relación con Meta
   @OneToMany(() => Meta, (meta) => meta.presupuesto, { cascade: true })
@@ -39,6 +43,14 @@ export class Presupuesto {
     inverseJoinColumn: { name: 'user_id', referencedColumnName: 'id' },
   })
   users: User[];
+
+  /** Quien lo creó; `null` en los anteriores a guardarlo. */
+  @ManyToOne(() => User, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'creadorId' })
+  creador: User | null;
+
+  @Column({ type: 'int', nullable: true })
+  creadorId: number | null;
 
   @Column({ type: 'timestamp', default: () => 'CURRENT_TIMESTAMP' })
   createdAt: Date;
