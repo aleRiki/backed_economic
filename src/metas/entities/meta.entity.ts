@@ -30,6 +30,10 @@ export class Meta {
   @Column({ default: 0 })
   progreso: number;
 
+  /** Dinero ya movido por la meta; `null` en las que no lo registraban. */
+  @Column({ type: 'decimal', precision: 12, scale: 2, nullable: true })
+  movido: number | null;
+
   @Column({ default: false })
   completed: boolean;
 

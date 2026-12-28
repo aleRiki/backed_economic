@@ -85,8 +85,15 @@ export class AccountsService {
 
   async updateForUser(id: number, dto: UpdateAccountDto, userId: number) {
     const account = await this.findOneForUser(id, userId);
-    Object.assign(account, dto);
-    return this.accountsRepository.save(account);
+    const { name, type, balance, typeAccount } = dto;
+    // Solo lo enviado: guardar la cuenta entera pisaría un gasto simultáneo.
+    await this.accountsRepository.update(id, {
+      name: name ?? account.name,
+      type,
+      balance,
+      typeAccount,
+    });
+    return this.findOneForUser(id, userId);
   }
 
   async removeForUser(id: number, userId: number) {

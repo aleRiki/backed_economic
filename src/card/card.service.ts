@@ -86,12 +86,16 @@ export class CardService {
   }
   async updateForUser(id: number, dto: UpdateCardDto, userId: number) {
     const card = await this.findOneForUser(id, userId);
-    if (dto.number) card.number = dto.number;
     if (dto.account && dto.account !== card.account.id) {
       soloDuenio(card.account, userId);
       card.account = await this.accountForUser(dto.account, userId);
     }
-    return this.cardRepository.save(card);
+    // Solo lo que cambia: guardar la tarjeta entera pisaría un gasto simultáneo.
+    await this.cardRepository.update(id, {
+      number: dto.number || card.number,
+      account: { id: card.account.id },
+    });
+    return this.findOneForUser(id, userId);
   }
 
   async removeForUser(id: number, userId: number) {

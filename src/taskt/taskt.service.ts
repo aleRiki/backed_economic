@@ -11,6 +11,8 @@ import { User } from 'src/users/entities/user.entity';
 import { Presupuesto } from 'src/presupuesto/entities/presupuesto.entity';
 import { AccessService } from 'src/common/access/access.service';
 import { bloquear } from 'src/common/access/bloquear';
+import { centavos } from 'src/common/centavos';
+import { registrarUso, usadoDe } from 'src/presupuesto/uso';
 import { CreateTasktDto } from './dto/create-taskt.dto';
 import { UpdateTasktDto } from './dto/update-taskt.dto';
 import { TransactionService } from 'src/transaction/transaction.service';
@@ -87,9 +89,12 @@ export class TasktService {
   }
 
   async update(id: number, updateTasktDto: UpdateTasktDto, userId: number) {
-    const task = await this.findOne(id, userId);
-    Object.assign(task, updateTasktDto);
-    return await this.taskRepository.save(task);
+    return this.taskRepository.manager.transaction(async (em) => {
+      await bloquear(em, Taskt, id);
+      const task = await this.findOne(id, userId, em);
+      Object.assign(task, updateTasktDto);
+      return em.save(task);
+    });
   }
 
   /** Cobro, presupuesto y tarea se guardan juntos: si algo falla, nada cambia. */
@@ -123,9 +128,8 @@ export class TasktService {
         );
       }
 
-      const total = Number(presupuesto.presupuesto) || 0;
-      const usado = (presupuesto.porcentajeCumplido / 100) * total;
-      if (spentAmount > total - usado) {
+      const usado = usadoDe(presupuesto);
+      if (spentAmount > centavos(Number(presupuesto.presupuesto) - usado)) {
         throw new BadRequestException(
           'Fondos insuficientes en el presupuesto para completar la tarea',
         );
@@ -143,10 +147,7 @@ export class TasktService {
         em,
       );
 
-      // La columna es entera.
-      presupuesto.porcentajeCumplido = Math.round(
-        ((usado + spentAmount) / total) * 100,
-      );
+      registrarUso(presupuesto, usado + spentAmount);
       await em.save(presupuesto);
 
       task.presupuesto = presupuesto;

@@ -4,7 +4,9 @@ import { EntityManager, Repository, In } from 'typeorm';
 
 import { Presupuesto } from './entities/presupuesto.entity';
 import { AccessService } from 'src/common/access/access.service';
+import { centavos } from 'src/common/centavos';
 import { bloquear } from 'src/common/access/bloquear';
+import { parteDe, registrarUso, usadoDe } from './uso';
 import { User } from 'src/users/entities/user.entity';
 
 import { CreatePresupuestoDto } from './dto/create-presupuesto.dto';
@@ -78,6 +80,7 @@ export class PresupuestoService {
       await bloquear(em, Presupuesto, id);
       const presupuesto = await this.findOne(id, currentUser, em);
       const anterior = presupuesto.porcentajeCumplido;
+      const usado = usadoDe(presupuesto);
 
       // Un miembro puede reenviar la tarjeta actual aunque no sea suya.
       if (dto.cardId && dto.cardId !== presupuesto.card?.id) {
@@ -94,16 +97,20 @@ export class PresupuestoService {
         });
       }
 
-      // La columna es entera. Lo no enviado llega como `undefined`.
-      const porcentajeCumplido = Math.round(dto.porcentajeCumplido ?? anterior);
+      // Lo no enviado llega como `undefined`.
+      const porcentaje = Math.round(dto.porcentajeCumplido ?? anterior);
       Object.assign(presupuesto, dto, {
         presupuesto: dto.presupuesto ?? presupuesto.presupuesto,
         name: dto.name ?? presupuesto.name,
-        porcentajeCumplido,
+        porcentajeCumplido: porcentaje,
       });
 
-      const avance = presupuesto.porcentajeCumplido - anterior;
-      const amount = (avance / 100) * Number(presupuesto.presupuesto);
+      // Reenviar el mismo porcentaje no es un avance.
+      const objetivo =
+        porcentaje === anterior ? usado : parteDe(presupuesto, porcentaje);
+      registrarUso(presupuesto, objetivo);
+
+      const amount = centavos(objetivo - usado);
       if (amount > 0 && presupuesto.card) {
         await this.transactionService.createForUser(
           {

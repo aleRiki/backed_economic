@@ -15,9 +15,20 @@ import { Card } from 'src/card/entities/card.entity';
 import { Account } from 'src/accounts/entities/account.entity';
 import { AccessService } from 'src/common/access/access.service';
 import { bloquear } from 'src/common/access/bloquear';
+import { centavos } from 'src/common/centavos';
+import { parteDe, registrarUso, usadoDe } from 'src/presupuesto/uso';
 import { TransactionService } from 'src/transaction/transaction.service';
 import { TransactionType } from 'src/transaction/enum/transaction-type.enum';
 import { TransactionCategory } from 'src/transaction/enum/transaction-category.enum';
+
+/** Dinero que la meta ya movió: así ningún cambio de estado lo repite. */
+function movidoDe(meta: Meta) {
+  if (meta.movido !== null) return Number(meta.movido);
+  if (meta.completed) return Number(meta.amount);
+  return meta.type === 'ahorro' ? ahorroHasta(meta, meta.progreso) : 0;
+}
+const ahorroHasta = (meta: Meta, progreso: number) =>
+  centavos((progreso / 100) * Number(meta.amount));
 
 @Injectable()
 export class MetasService {
@@ -159,17 +170,25 @@ export class MetasService {
         );
       }
 
-      // La columna es entera.
-      const progreso =
-        dto.progreso === undefined ? meta.progreso : Math.round(dto.progreso);
+      // La columna es entera. Lo no enviado llega como `undefined` o `null`.
+      const progreso = Math.round(dto.progreso ?? meta.progreso);
+      const sigueCompletada = meta.completed && dto.completed !== false;
+      const cambiaTipo = !!dto.type && dto.type !== meta.type;
 
+      let movido = movidoDe(meta);
       if (dto.completed === true && !meta.completed) {
-        await this.completar(meta, currentUser.id, em);
-      } else if (dto.progreso !== undefined && !dto.completed) {
-        await this.avanzar(meta, progreso, currentUser.id, em);
+        movido += await this.completar(meta, movido, currentUser.id, em);
+      } else if (typeof dto.progreso === 'number' && !sigueCompletada) {
+        movido += await this.avanzar(
+          meta,
+          progreso,
+          movido,
+          currentUser.id,
+          em,
+        );
       }
 
-      Object.assign(meta, dto, { progreso });
+      Object.assign(meta, dto, { progreso, movido: cambiaTipo ? 0 : movido });
 
       if (dto.userIds) {
         meta.users = await em.find(User, { where: { id: In(dto.userIds) } });
@@ -179,46 +198,57 @@ export class MetasService {
     });
   }
 
+  /** Devuelve lo que ha movido. */
   private async avanzar(
     meta: Meta,
     progreso: number,
+    movido: number,
     userId: number,
     em: EntityManager,
-  ) {
+  ): Promise<number> {
     const description = `Progreso de meta: ${meta.name}`;
     if (meta.type === 'gasto' && meta.presupuesto) {
-      const presupuesto = await this.presupuestoDe(meta.presupuesto.id, em);
-      const avance = progreso - presupuesto.porcentajeCumplido;
-      const amount = (avance / 100) * Number(presupuesto.presupuesto);
-      if (amount > 0 && presupuesto.card) {
-        await this.gastar(presupuesto.card.id, amount, description, userId, em);
-      }
-      presupuesto.porcentajeCumplido = progreso;
+      const presupuesto = await this.presupuestoDe(meta, userId, em);
+      const objetivo = parteDe(presupuesto, progreso);
+      const amount = centavos(objetivo - usadoDe(presupuesto));
+      // Bajar el progreso no devuelve dinero, así que tampoco libera presupuesto.
+      if (amount <= 0 || !presupuesto.card) return 0;
+      await this.gastar(presupuesto.card.id, amount, description, userId, em);
+      registrarUso(presupuesto, objetivo);
       meta.presupuesto = await em.save(presupuesto);
-    } else if (meta.type === 'ahorro') {
-      const amount = ((progreso - meta.progreso) / 100) * Number(meta.amount);
-      if (amount > 0) await this.ahorrar(meta, amount, description, userId, em);
+      return amount;
     }
+    if (meta.type === 'ahorro') {
+      const amount = centavos(ahorroHasta(meta, progreso) - movido);
+      if (amount <= 0) return 0;
+      await this.ahorrar(meta, amount, description, userId, em);
+      return amount;
+    }
+    return 0;
   }
 
-  private async completar(meta: Meta, userId: number, em: EntityManager) {
+  /** Mueve lo que falta para llegar al importe de la meta y lo devuelve. */
+  private async completar(
+    meta: Meta,
+    movido: number,
+    userId: number,
+    em: EntityManager,
+  ): Promise<number> {
+    const amount = Math.max(0, centavos(Number(meta.amount) - movido));
     if (meta.type === 'gasto' && meta.presupuesto) {
-      const presupuesto = await this.presupuestoDe(meta.presupuesto.id, em);
+      const presupuesto = await this.presupuestoDe(meta, userId, em);
       if (!presupuesto.card) {
         throw new BadRequestException(
           'El presupuesto no tiene una tarjeta asociada',
         );
       }
-
-      const total = Number(presupuesto.presupuesto) || 0;
-      const usado = (presupuesto.porcentajeCumplido / 100) * total;
-      const amount = Number(meta.amount);
-      if (amount > total - usado) {
+      if (amount === 0) return 0;
+      const usado = usadoDe(presupuesto);
+      if (amount > centavos(Number(presupuesto.presupuesto) - usado)) {
         throw new BadRequestException(
           'Fondos insuficientes en el presupuesto para completar la meta',
         );
       }
-
       await this.gastar(
         presupuesto.card.id,
         amount,
@@ -226,33 +256,34 @@ export class MetasService {
         userId,
         em,
       );
-      // La columna es entera.
-      presupuesto.porcentajeCumplido = Math.round(
-        ((usado + amount) / total) * 100,
-      );
+      registrarUso(presupuesto, usado + amount);
       meta.presupuesto = await em.save(presupuesto);
-    } else if (meta.type === 'ahorro') {
+      return amount;
+    }
+    if (meta.type === 'ahorro') {
       if (!meta.card && !meta.account) {
         throw new BadRequestException(
           'La meta de ahorro no tiene tarjeta o cuenta asociada',
         );
       }
-      const falta = Math.max(0, 100 - meta.progreso);
-      const amount = (falta / 100) * Number(meta.amount);
-      if (amount > 0) {
-        await this.ahorrar(
-          meta,
-          amount,
-          `Meta de ahorro completada: ${meta.name}`,
-          userId,
-          em,
-        );
-      }
+      if (amount === 0) return 0;
+      await this.ahorrar(
+        meta,
+        amount,
+        `Meta de ahorro completada: ${meta.name}`,
+        userId,
+        em,
+      );
+      return amount;
     }
+    return 0;
   }
 
-  private async presupuestoDe(id: number, em: EntityManager) {
+  /** Estar en la meta no da acceso a su presupuesto. */
+  private async presupuestoDe(meta: Meta, userId: number, em: EntityManager) {
+    const id = meta.presupuesto!.id;
     await bloquear(em, Presupuesto, id);
+    await this.access.presupuesto(id, userId, em);
     return em.findOneOrFail(Presupuesto, {
       where: { id },
       relations: ['card'],

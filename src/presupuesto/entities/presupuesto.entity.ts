@@ -20,6 +20,10 @@ export class Presupuesto {
   @Column({ default: 0 })
   porcentajeCumplido: number;
 
+  /** Importe gastado; `null` en los presupuestos que solo tienen porcentaje. */
+  @Column({ type: 'decimal', precision: 12, scale: 2, nullable: true })
+  usado: number | null;
+
   // 🔹 Relación con Meta
   @OneToMany(() => Meta, (meta) => meta.presupuesto, { cascade: true })
   metas: Meta[];

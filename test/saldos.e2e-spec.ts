@@ -1,5 +1,7 @@
 import { JwtService } from '@nestjs/jwt';
+import { AccountsService } from 'src/accounts/accounts.service';
 import { Account } from 'src/accounts/entities/account.entity';
+import { CardService } from 'src/card/card.service';
 import { Card } from 'src/card/entities/card.entity';
 import { Presupuesto } from 'src/presupuesto/entities/presupuesto.entity';
 import { Transaction } from 'src/transaction/entities/transaction.entity';
@@ -352,5 +354,203 @@ describe('tokens no válidos', () => {
       .pedir('get', '/accounts')
       .set('Authorization', ana.token)
       .expect(401);
+  });
+});
+
+describe('las metas no repiten movimientos', () => {
+  const meta = (extra: object) =>
+    crear(ana, '/metas', { name: 'M', type: 'ahorro', amount: 40, ...extra });
+  const cambiar = async (id: number, ...cambios: object[]) => {
+    for (const c of cambios) {
+      await e.pedir('patch', `/metas/${id}`, ana, c).expect(200);
+    }
+  };
+
+  it('de ahorro: ni al 100 % tras completarla, ni al reabrirla, ni al bajar y subir', async () => {
+    const { card } = await e.tarjeta(ana);
+    const una = await meta({ cardId: card.id });
+    await cambiar(
+      una.id,
+      { completed: true },
+      { progreso: 100 },
+      { completed: false },
+      { progreso: 100 },
+      { completed: true },
+    );
+    expect(await e.saldo(card.id)).toBe(140);
+    const otra = await meta({ cardId: card.id });
+    await cambiar(
+      otra.id,
+      { progreso: 50 },
+      { progreso: 0 },
+      { progreso: 50 },
+      { completed: true },
+    );
+    expect(await e.saldo(card.id)).toBe(180);
+  });
+
+  it('de gasto: ni al reabrirla ni al avanzarla ya completada', async () => {
+    const { card } = await e.tarjeta(ana);
+    const p = await presupuesto(ana, card.id);
+    const m = await meta({ type: 'gasto', amount: 10, presupuestoId: p.id });
+    await cambiar(
+      m.id,
+      { completed: true },
+      { progreso: 100 },
+      { completed: false },
+      { completed: true },
+    );
+    expect(await e.saldo(card.id)).toBe(90);
+  });
+
+  it('un progreso vacío o menor no borra lo gastado del presupuesto', async () => {
+    const { card } = await e.tarjeta(ana);
+    const p = await presupuesto(ana, card.id, { presupuesto: 40 });
+    const m = await meta({ type: 'gasto', amount: 40, presupuestoId: p.id });
+    await cambiar(
+      m.id,
+      { progreso: 50 },
+      { progreso: null },
+      { progreso: 50 },
+      { progreso: 0 },
+      { progreso: 50 },
+    );
+    expect(await e.saldo(card.id)).toBe(80);
+  });
+
+  it.each(['gasto', 'ahorro'])(
+    'completar una de %s varias veces a la vez mueve el dinero una vez',
+    async (type) => {
+      const { card } = await e.tarjeta(ana);
+      const p = await presupuesto(ana, card.id);
+      const m = await meta({
+        type,
+        amount: 10,
+        ...(type === 'gasto' ? { presupuestoId: p.id } : { cardId: card.id }),
+      });
+      await Promise.all(
+        Array.from({ length: 5 }, () => cambiar(m.id, { completed: true })),
+      );
+      expect(await e.saldo(card.id)).toBe(type === 'gasto' ? 90 : 110);
+    },
+  );
+
+  it('dos metas a la vez no gastan más que su presupuesto', async () => {
+    const { card } = await e.tarjeta(ana);
+    const p = await presupuesto(ana, card.id);
+    const gastar = { type: 'gasto', presupuestoId: p.id };
+    const metas = [await meta(gastar), await meta(gastar)];
+    const estados = await Promise.all(
+      metas.map((m) =>
+        e
+          .pedir('patch', `/metas/${m.id}`, ana, { completed: true })
+          .then((r) => r.status),
+      ),
+    );
+    expect(estados.sort()).toEqual([200, 400]);
+    expect(await e.saldo(card.id)).toBe(60);
+  });
+
+  it('un miembro no cambia el avance de un presupuesto ajeno', async () => {
+    const { card } = await e.tarjeta(ana);
+    const { id } = await presupuesto(ana, card.id);
+    await e
+      .pedir('patch', `/presupuesto/${id}`, ana, { porcentajeCumplido: 50 })
+      .expect(200);
+    const m = await meta({
+      type: 'gasto',
+      presupuestoId: id,
+      userIds: [beto.id],
+    });
+    await e.pedir('patch', `/metas/${m.id}`, beto, { progreso: 0 }).expect(404);
+    const p = await e.db.getRepository(Presupuesto).findOneByOrFail({ id });
+    expect(p.porcentajeCumplido).toBe(50);
+  });
+});
+
+describe('el avance de un presupuesto es exacto', () => {
+  const comprar = async (presupuestoId: number, amount: number) => {
+    const t = await crear(ana, '/taskt', {
+      title: 'T',
+      type: 'x',
+      presupuestoId,
+    });
+    return e.pedir('patch', `/taskt/${t.id}/completed`, ana, { amount });
+  };
+  const avance = async (id: number) =>
+    (await e.db.getRepository(Presupuesto).findOneByOrFail({ id }))
+      .porcentajeCumplido;
+
+  it('muchas tareas pequeñas suman', async () => {
+    const { card } = await e.tarjeta(ana);
+    const { id } = await presupuesto(ana, card.id, { presupuesto: 1000 });
+    for (let i = 0; i < 5; i++) expect((await comprar(id, 4)).status).toBe(200);
+    expect(await avance(id)).toBe(2);
+    await e
+      .pedir('patch', `/presupuesto/${id}`, ana, { porcentajeCumplido: 3 })
+      .expect(200);
+    expect(await e.saldo(card.id)).toBe(70);
+  });
+
+  it('editar otro dato, o reenviar el mismo avance, no pierde lo gastado', async () => {
+    const { card } = await e.tarjeta(ana);
+    const { id } = await presupuesto(ana, card.id, { presupuesto: 1000 });
+    await comprar(id, 4);
+    await e
+      .pedir('patch', `/presupuesto/${id}`, ana, {
+        name: 'Z',
+        porcentajeCumplido: 0,
+        presupuesto: 40,
+      })
+      .expect(200);
+    expect(await avance(id)).toBe(10);
+    expect((await comprar(id, 36.01)).status).toBe(400);
+    expect((await comprar(id, 36)).status).toBe(200);
+    expect(await e.saldo(card.id)).toBe(60);
+  });
+
+  it('respeta los presupuestos anteriores, que solo guardan el porcentaje', async () => {
+    const { card } = await e.tarjeta(ana);
+    const { id } = await presupuesto(ana, card.id, { presupuesto: 100 });
+    await e.db
+      .getRepository(Presupuesto)
+      .update(id, { porcentajeCumplido: 55 });
+    expect((await comprar(id, 45.01)).status).toBe(400);
+    expect((await comprar(id, 45)).status).toBe(200);
+    expect(await avance(id)).toBe(100);
+  });
+});
+
+describe('editar mientras entra un gasto', () => {
+  it('no devuelve el saldo anterior a la cuenta ni a la tarjeta', async () => {
+    const { card, account } = await e.tarjeta(ana);
+    // El gasto entra justo después de leer lo que se va a editar.
+    const gastarTrasLeer = (servicio: AccountsService | CardService) => {
+      const leer = servicio.findOneForUser.bind(servicio) as (
+        ...a: number[]
+      ) => Promise<never>;
+      jest
+        .spyOn(servicio as CardService, 'findOneForUser')
+        .mockImplementationOnce(async (...a) => {
+          const leido = await leer(...a);
+          await e
+            .pedir('post', '/transaction', ana, gasto(card.id, 40))
+            .expect(201);
+          return leido;
+        });
+    };
+    gastarTrasLeer(e.app.get(AccountsService, { strict: false }));
+    const cuenta = await e
+      .pedir('patch', `/accounts/${account.id}`, ana, { name: 'Z' })
+      .expect(200);
+    expect(cuenta.body.name).toBe('Z');
+    expect(await saldoCuenta(account.id)).toBe(60);
+    gastarTrasLeer(e.app.get(CardService, { strict: false }));
+    const tarjeta = await e
+      .pedir('patch', `/card/${card.id}`, ana, { number: '9' })
+      .expect(200);
+    expect(tarjeta.body.number).toBe('9');
+    expect(await e.saldo(card.id)).toBe(20);
+    expect(await saldoCuenta(account.id)).toBe(20);
   });
 });

@@ -9,11 +9,10 @@ import { Transaction } from './entities/transaction.entity';
 import { Card } from 'src/card/entities/card.entity';
 import { Account } from 'src/accounts/entities/account.entity';
 import { AccessService } from 'src/common/access/access.service';
+import { centavos } from 'src/common/centavos';
 import { CreateTransactionDto } from './dto/create-transaction.dto';
 import { UpdateTransactionDto } from './dto/update-transaction.dto';
 import { TransactionType } from './enum/transaction-type.enum';
-
-const centavos = (n: number) => Math.round(Number(n) * 100) / 100;
 
 @Injectable()
 export class TransactionService {
