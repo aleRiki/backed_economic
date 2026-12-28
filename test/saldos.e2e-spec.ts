@@ -5,6 +5,7 @@ import { CardService } from 'src/card/card.service';
 import { Card } from 'src/card/entities/card.entity';
 import { Meta } from 'src/metas/entities/meta.entity';
 import { Presupuesto } from 'src/presupuesto/entities/presupuesto.entity';
+import { Taskt } from 'src/taskt/entities/taskt.entity';
 import { Transaction } from 'src/transaction/entities/transaction.entity';
 import { Entorno, Sesion } from './helpers';
 
@@ -421,6 +422,51 @@ describe('las metas no repiten movimientos', () => {
     const m = await meta({ type: 'gasto', amount: 10, presupuestoId: p.id });
     await cambiar(m.id, { type: 'ahorro', cardId: card.id, completed: true });
     expect(await e.saldo(card.id)).toBe(110);
+    // Lo movido en esa misma petición consta: reabrirla no lo repite.
+    await cambiar(m.id, { completed: false }, { completed: true });
+    expect(await e.saldo(card.id)).toBe(110);
+  });
+
+  it.each(['ahorro', 'gasto'])(
+    'una de %s a medias tampoco cambia de tipo, aunque sea anterior a guardar lo movido',
+    async (type) => {
+      const { card } = await e.tarjeta(ana);
+      const p = await presupuesto(ana, card.id);
+      const recursos = { cardId: card.id, presupuestoId: p.id };
+      const otro = type === 'gasto' ? 'ahorro' : 'gasto';
+      const m = await meta({ type, ...recursos });
+      await cambiar(m.id, { progreso: 50 });
+      const saldo = await e.saldo(card.id);
+      const cambiarTipo = () =>
+        e
+          .pedir('patch', `/metas/${m.id}`, ana, { ...recursos, type: otro })
+          .expect(400);
+      await cambiarTipo();
+      await e.db.getRepository(Meta).update(m.id, { movido: null });
+      await cambiarTipo();
+      expect(await e.saldo(card.id)).toBe(saldo);
+    },
+  );
+
+  it('bajar el avance no mueve dinero aunque antes subiera el total', async () => {
+    const { card } = await e.tarjeta(ana);
+    const ahorro = await meta({ cardId: card.id, amount: 100 });
+    await cambiar(
+      ahorro.id,
+      { progreso: 50 },
+      { amount: 200 },
+      { progreso: 49 },
+    );
+    expect(await e.saldo(card.id)).toBe(150);
+
+    const p = await presupuesto(ana, card.id, { presupuesto: 40 });
+    const g = await meta({ type: 'gasto', presupuestoId: p.id });
+    await cambiar(g.id, { progreso: 50 });
+    await e
+      .pedir('patch', `/presupuesto/${p.id}`, ana, { presupuesto: 80 })
+      .expect(200);
+    await cambiar(g.id, { progreso: 49 });
+    expect(await e.saldo(card.id)).toBe(130);
   });
 
   it('reenviar el mismo avance no mueve dinero aunque cambie el total', async () => {
@@ -432,6 +478,9 @@ describe('las metas no repiten movimientos', () => {
       { amount: 200 },
       { name: 'x', progreso: 50 },
     );
+    expect(await e.saldo(card.id)).toBe(150);
+    // La columna es entera: vacío o con decimales sigue siendo el mismo avance.
+    for (const progreso of [null, 50.4]) await cambiar(ahorro.id, { progreso });
     expect(await e.saldo(card.id)).toBe(150);
     await cambiar(ahorro.id, { progreso: 60 });
     expect(await e.saldo(card.id)).toBe(220);
@@ -552,10 +601,19 @@ describe('las tareas no repiten cobros', () => {
       title: 'T',
       type: 'x',
       presupuestoId: p.id,
+      userIds: [ana.id, beto.id],
     });
     const ruta = `/taskt/${t.id}`;
     return {
+      ruta,
       saldo: () => e.saldo(card.id),
+      pagarAparte: (amount: number) =>
+        crear(ana, '/transaction', gasto(card.id, amount)),
+      // Como quedó guardada antes de existir `cobrado`.
+      antigua: (spentAmount: number, isCompleted = true) =>
+        e.db
+          .getRepository(Taskt)
+          .update(t.id, { isCompleted, spentAmount, cobrado: null }),
       usado: async () =>
         Number(
           (await e.db.getRepository(Presupuesto).findOneByOrFail({ id: p.id }))
@@ -575,6 +633,7 @@ describe('las tareas no repiten cobros', () => {
     await t.editar({ isCompleted: false });
     await t.completar({ amount: 10 });
     expect(await t.saldo()).toBe(90);
+    expect(await movimientos()).toBe(1);
     // Aunque se cambie a mano lo gastado.
     await t.editar({ isCompleted: false, spentAmount: 0 });
     await t.completar({ amount: 15 });
@@ -600,6 +659,86 @@ describe('las tareas no repiten cobros', () => {
     await t.editar({ spentAmount: 10 });
     await t.completar({});
     expect(await t.saldo()).toBe(90);
+  });
+
+  it('un gasto negativo se rechaza y no carga de más a otra persona', async () => {
+    const t = await tarea();
+    await e
+      .pedir('patch', t.ruta, beto, { isCompleted: true, spentAmount: -50 })
+      .expect(400);
+    // Pudo guardarse antes de rechazarlos.
+    await t.antigua(-50);
+    await t.editar({ isCompleted: false });
+    await t.completar({ amount: 10 });
+    expect(await t.saldo()).toBe(90);
+  });
+
+  it('marcada sin pagar y pagada después aparte, no se cobra otra vez', async () => {
+    const t = await tarea();
+    await t.editar({ isCompleted: true });
+    await t.editar({ isCompleted: false });
+    await t.pagarAparte(10);
+    await t.editar({ isCompleted: true, spentAmount: 10 });
+    await t.editar({ isCompleted: false });
+    await t.completar({ amount: 10 });
+    expect(await t.saldo()).toBe(90);
+    // Otra parte pagada aparte se suma a lo que ya constaba.
+    await t.editar({ isCompleted: false });
+    await t.pagarAparte(5);
+    await t.editar({ isCompleted: true, spentAmount: 15 });
+    await t.editar({ isCompleted: false });
+    await t.completar({ amount: 15 });
+    expect(await t.saldo()).toBe(85);
+  });
+
+  it('un importe solo apuntado no consta como pagado', async () => {
+    const t = await tarea();
+    await t.editar({ spentAmount: 10 });
+    await t.editar({ isCompleted: false });
+    await t.editar({ isCompleted: true });
+    await t.editar({ isCompleted: false });
+    await t.completar({});
+    expect(await t.saldo()).toBe(90);
+    expect(await t.usado()).toBe(10);
+  });
+
+  it('cambiar a mano lo gastado no altera lo que consta como pagado', async () => {
+    const t = await tarea();
+    await t.completar({ amount: 10 });
+    await t.editar({ spentAmount: 0 });
+    await t.editar({ isCompleted: false });
+    await t.completar({ amount: 10 });
+    expect(await t.saldo()).toBe(90);
+    await t.editar({ spentAmount: 40 });
+    await t.editar({ isCompleted: false });
+    await t.completar({ amount: 15 });
+    expect(await t.saldo()).toBe(85);
+  });
+
+  it('las anteriores a guardar lo cobrado tampoco se cobran otra vez', async () => {
+    const t = await tarea();
+    await t.antigua(10);
+    await t.editar({ spentAmount: 40 });
+    await t.editar({ isCompleted: false });
+    await t.completar({ amount: 15 });
+    expect(await t.saldo()).toBe(95);
+    // Pendiente, lo apuntado aún no se ha pagado.
+    const pendiente = await tarea();
+    await pendiente.antigua(10, false);
+    await pendiente.completar({});
+    expect(await pendiente.saldo()).toBe(90);
+  });
+
+  it('reabierta cerca del límite del presupuesto, solo cuenta la diferencia', async () => {
+    const t = await tarea();
+    await t.completar({ amount: 40 });
+    await t.editar({ isCompleted: false });
+    await t.completar({ amount: 45 });
+    expect(await t.saldo()).toBe(55);
+    await t.editar({ isCompleted: false });
+    await e
+      .pedir('patch', `${t.ruta}/completed`, ana, { amount: 51 })
+      .expect(400);
   });
 });
 

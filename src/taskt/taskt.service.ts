@@ -19,6 +19,12 @@ import { TransactionService } from 'src/transaction/transaction.service';
 import { TransactionType } from 'src/transaction/enum/transaction-type.enum';
 import { TransactionCategory } from 'src/transaction/enum/transaction-category.enum';
 
+/** Lo ya pagado por la tarea: así reabrirla no lo cobra otra vez. */
+function cobradoDe(task: Taskt) {
+  // Las anteriores a `cobrado` solo guardan lo gastado.
+  return Number(task.cobrado ?? (task.isCompleted ? task.spentAmount : 0));
+}
+
 @Injectable()
 export class TasktService {
   constructor(
@@ -92,12 +98,13 @@ export class TasktService {
     return this.taskRepository.manager.transaction(async (em) => {
       await bloquear(em, Taskt, id);
       const task = await this.findOne(id, userId, em);
-      // La web paga con un gasto aparte y marca la tarea; las anteriores a `cobrado`
-      // tampoco lo guardan. Al reabrirlas consta aquí lo que ya se pagó.
-      if (task.isCompleted && updateTasktDto.isCompleted === false) {
-        task.cobrado ??= task.spentAmount;
-      }
-      Object.assign(task, updateTasktDto);
+      // La web paga con un gasto aparte y después envía juntos la marca y el importe.
+      // Uno sin el otro no indica un pago. Lo gastado antes admitía negativos: el 0
+      // de `pagado` impide que consten como cobrado.
+      const { isCompleted, spentAmount } = updateTasktDto;
+      const pagado = isCompleted ? (spentAmount ?? 0) : 0;
+      const cobrado = Math.max(cobradoDe(task), pagado);
+      Object.assign(task, updateTasktDto, { cobrado });
       return em.save(task);
     });
   }
@@ -122,7 +129,7 @@ export class TasktService {
         throw new BadRequestException('Must provide a valid spent amount');
       }
 
-      const cobrado = Number(task.cobrado ?? 0);
+      const cobrado = cobradoDe(task);
       const pendiente = centavos(spentAmount - cobrado);
       // Una tarea reabierta solo paga lo que falte, y pagar menos no devuelve dinero.
       if (cobrado > 0 && pendiente <= 0) {

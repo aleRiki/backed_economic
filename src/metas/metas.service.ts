@@ -176,8 +176,9 @@ export class MetasService {
 
       let movido = movidoDe(meta);
       if (dto.type && dto.type !== meta.type) {
-        // Lo ahorrado no cuenta como gastado, ni al revés.
-        if (movido > 0) {
+        // Lo ahorrado no cuenta como gastado, ni al revés. Las de gasto anteriores a
+        // `movido` solo guardan el avance.
+        if (movido > 0 || meta.progreso > 0) {
           throw new BadRequestException(
             'No se puede cambiar el tipo de una meta que ya movió dinero',
           );
@@ -187,7 +188,7 @@ export class MetasService {
 
       if (dto.completed === true && !meta.completed) {
         movido += await this.completar(meta, movido, currentUser.id, em);
-      } else if (progreso !== meta.progreso && !sigueCompletada) {
+      } else if (progreso > meta.progreso && !sigueCompletada) {
         movido += await this.avanzar(
           meta,
           progreso,
