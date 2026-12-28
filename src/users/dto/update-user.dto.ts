@@ -1,5 +1,6 @@
 import { OmitType, PartialType } from '@nestjs/mapped-types';
 import { IsOptional, IsString } from 'class-validator';
+import { Recortado } from 'src/common/dto-comunes';
 import { CreateUserDto } from './create-user.dto';
 
 export class UpdateUserDto extends PartialType(
@@ -14,4 +15,10 @@ export class UpdateUserDto extends PartialType(
   @IsString()
   @IsOptional()
   rol?: string;
+
+  /** Obligatoria para cambiar la clave propia. Se recorta como en el login. */
+  @Recortado()
+  @IsString()
+  @IsOptional()
+  passwordActual?: string;
 }

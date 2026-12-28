@@ -35,7 +35,9 @@ describe('cambiar la contraseña cierra las sesiones abiertas', () => {
     const ruta = `/users/${ana.id}`;
     await e.pedir('patch', ruta, ana, { name: 'Ana' }).expect(200);
     await e.pedir('get', '/auth/profile', otra).expect(200);
-    await e.pedir('patch', ruta, ana, { password: NUEVA }).expect(200);
+    await e
+      .pedir('patch', ruta, ana, { password: NUEVA, passwordActual: CLAVE })
+      .expect(200);
     await e.pedir('get', '/auth/profile', otra).expect(401);
     await e.pedir('get', '/auth/profile', ana).expect(401);
     const nueva = { ...ana, ...(await entrar(ana.email, NUEVA)) };

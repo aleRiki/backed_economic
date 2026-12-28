@@ -60,6 +60,9 @@ export class UsersService {
 
   async update(id: number, dto: UpdateUserDto, actor: ActiveUserInterface) {
     const user = await this.findOne(id, actor);
+    if (dto.password && actor.id === id) {
+      await this.assertClaveActual(id, dto.passwordActual);
+    }
     if (dto.name) user.name = dto.name;
     // Reenviar el propio no lo cambia: pasarlo a minúsculas podría igualarlo al de
     // otra cuenta antigua que solo se distinga en eso.
@@ -123,6 +126,18 @@ export class UsersService {
   private async assertEmailFree(email: string) {
     if (await this.usersRepository.existsBy({ email: sinMayusculas(email) })) {
       throw new BadRequestException('Email already exists');
+    }
+  }
+
+  /** Tener la sesión abierta no basta para quedarse con la cuenta. */
+  private async assertClaveActual(id: number, clave = '') {
+    const { password } = await this.usersRepository.findOneOrFail({
+      where: { id },
+      select: ['id', 'password'],
+    });
+    // 400 y no 401: la sesión es válida y los clientes la cierran con un 401.
+    if (!(await bcrypt.compare(clave, password))) {
+      throw new BadRequestException('La contraseña actual no es correcta');
     }
   }
 

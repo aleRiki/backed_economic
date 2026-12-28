@@ -74,11 +74,40 @@ it('cifra la clave al editarla', async () => {
   const u = await e.usuario();
   const nueva = 'Otra-Clave-Larga-2';
   const { body } = await e
-    .pedir('patch', `/users/${u.id}`, u, { password: nueva })
+    .pedir('patch', `/users/${u.id}`, u, {
+      password: nueva,
+      passwordActual: CLAVE,
+    })
     .expect(200);
   expect(JSON.stringify(body)).not.toContain(nueva);
   const { password } = await guardado(u.id);
   expect(await bcrypt.compare(nueva, password)).toBe(true);
+});
+
+it('para cambiar la propia clave hay que saber la actual', async () => {
+  const [u, admin] = [await e.usuario(), await e.usuario(Role.ADMIN)];
+  const antes = (await guardado(u.id)).password;
+  const password = 'Otra-Clave-Larga-2';
+  const cambiar = (quien: typeof u, id: number, extra: object = {}) =>
+    e.pedir('patch', `/users/${id}`, quien, { password, ...extra });
+
+  for (const extra of [
+    {},
+    { passwordActual: '' },
+    { passwordActual: 'No-Es-Esta-1' },
+    { passwordActual: 7 },
+  ]) {
+    await cambiar(u, u.id, { name: 'Colado', ...extra }).expect(400);
+  }
+  const igual = await guardado(u.id);
+  expect(igual.password).toBe(antes);
+  expect(igual.name).not.toBe('Colado');
+
+  await cambiar(admin, admin.id).expect(400);
+  // Con espacios alrededor vale, como al entrar.
+  await cambiar(u, u.id, { passwordActual: ` ${CLAVE} ` }).expect(200);
+  // Quien administra puede reponer la clave de otra persona, que no conoce.
+  await cambiar(admin, u.id).expect(200);
 });
 
 it('no deja tomar el email de otro usuario', async () => {
