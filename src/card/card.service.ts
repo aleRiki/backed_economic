@@ -7,6 +7,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Card } from './entities/card.entity';
 import { Account } from 'src/accounts/entities/account.entity';
+import { soloDuenio } from 'src/common/access/solo-duenio';
 import { CreateCardDto } from './dto/create-card.dto';
 import { UpdateCardDto } from './dto/update-card.dto';
 
@@ -87,6 +88,7 @@ export class CardService {
     const card = await this.findOneForUser(id, userId);
     if (dto.number) card.number = dto.number;
     if (dto.account && dto.account !== card.account.id) {
+      soloDuenio(card.account, userId);
       card.account = await this.accountForUser(dto.account, userId);
     }
     return this.cardRepository.save(card);
@@ -94,6 +96,7 @@ export class CardService {
 
   async removeForUser(id: number, userId: number) {
     const card = await this.findOneForUser(id, userId);
+    soloDuenio(card.account, userId);
     return this.cardRepository.softRemove(card);
   }
 }

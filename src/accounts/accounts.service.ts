@@ -1,12 +1,13 @@
 import {
   Injectable,
   NotFoundException,
-  ForbiddenException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Brackets, Repository } from 'typeorm';
 import { Account } from './entities/account.entity';
 import { User } from 'src/users/entities/user.entity';
+import { AccessService } from 'src/common/access/access.service';
+import { soloDuenio } from 'src/common/access/solo-duenio';
 import { Bank } from 'src/bank/entities/bank.entity';
 import { CreateAccountDto } from './dto/create-account.dto';
 import { UpdateAccountDto } from './dto/update-account.dto';
@@ -18,6 +19,7 @@ export class AccountsService {
     private readonly accountsRepository: Repository<Account>,
     @InjectRepository(User) private readonly usersRepository: Repository<User>,
     @InjectRepository(Bank) private readonly bankRepository: Repository<Bank>,
+    private readonly access: AccessService,
   ) {}
   async create(createAccountDto: CreateAccountDto, userId: number) {
     const user = await this.usersRepository.findOneBy({ id: userId });
@@ -72,19 +74,13 @@ export class AccountsService {
 
 
   async findOneForUser(id: number, userId: number) {
-    const account = await this.accountsRepository
-      .createQueryBuilder('account')
-      .leftJoinAndSelect('account.bank', 'bank')
-      .leftJoinAndSelect('account.owner', 'owner')
-      .leftJoinAndSelect('account.users', 'users')
-      .where('account.id = :id', { id })
-      .andWhere('(owner.id = :userId OR users.id = :userId)', { userId })
-      .getOne();
-
-    if (!account)
-      throw new NotFoundException('Account not found or access denied.');
-
-    return account;
+    // El acceso va aparte: filtrar por usuario en la carga dejaría fuera a los
+    // demás miembros y, al guardar, perderían la cuenta.
+    await this.access.account(id, userId);
+    return this.accountsRepository.findOneOrFail({
+      where: { id },
+      relations: { bank: true, owner: true, users: true },
+    });
   }
 
   async updateForUser(id: number, dto: UpdateAccountDto, userId: number) {
@@ -95,6 +91,7 @@ export class AccountsService {
 
   async removeForUser(id: number, userId: number) {
     const account = await this.findOneForUser(id, userId);
+    soloDuenio(account, userId);
     return this.accountsRepository.softRemove(account);
   }
 }

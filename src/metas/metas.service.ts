@@ -1,6 +1,10 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 
 import { Meta } from './entities/meta.entity';
 import { User } from 'src/users/entities/user.entity';
@@ -10,6 +14,7 @@ import { Presupuesto } from 'src/presupuesto/entities/presupuesto.entity';
 import { Card } from 'src/card/entities/card.entity';
 import { Account } from 'src/accounts/entities/account.entity';
 import { AccessService } from 'src/common/access/access.service';
+import { bloquear } from 'src/common/access/bloquear';
 import { TransactionService } from 'src/transaction/transaction.service';
 import { TransactionType } from 'src/transaction/enum/transaction-type.enum';
 import { TransactionCategory } from 'src/transaction/enum/transaction-category.enum';
@@ -21,10 +26,6 @@ export class MetasService {
     private readonly metaRepository: Repository<Meta>,
     @InjectRepository(User)
     private readonly userRepository: Repository<User>,
-    @InjectRepository(Presupuesto)
-    private readonly presupuestoRepository: Repository<Presupuesto>,
-    @InjectRepository(Card)
-    private readonly cardRepository: Repository<Card>,
     private readonly access: AccessService,
     private readonly transactionService: TransactionService,
   ) {}
@@ -39,7 +40,9 @@ export class MetasService {
 
     if (dto.type === 'gasto') {
       if (!dto.presupuestoId) {
-        throw new BadRequestException('presupuestoId es requerido para metas de gasto');
+        throw new BadRequestException(
+          'presupuestoId es requerido para metas de gasto',
+        );
       }
       presupuesto = await this.access.presupuesto(dto.presupuestoId, userId);
     } else if (dto.type === 'ahorro') {
@@ -50,13 +53,16 @@ export class MetasService {
         account = await this.access.account(dto.accountId, userId);
       }
       if (!card && !account) {
-        throw new BadRequestException('cardId o accountId es requerido para metas de ahorro');
+        throw new BadRequestException(
+          'cardId o accountId es requerido para metas de ahorro',
+        );
       }
     }
 
-    const users = dto.userIds && dto.userIds.length > 0
-      ? await this.userRepository.find({ where: { id: In(dto.userIds) } })
-      : [];
+    const users =
+      dto.userIds && dto.userIds.length > 0
+        ? await this.userRepository.find({ where: { id: In(dto.userIds) } })
+        : [];
 
     const meta = this.metaRepository.create();
     meta.name = dto.name;
@@ -78,180 +84,231 @@ export class MetasService {
     });
   }
 
-  async findOne(id: number, currentUser: User) {
-    const meta = await this.metaRepository.findOne({
-      where: { id, users: { id: currentUser.id } },
-      relations: ['users', 'presupuesto', 'presupuesto.card', 'card', 'account'],
+  async findOne(
+    id: number,
+    currentUser: User,
+    em: EntityManager = this.metaRepository.manager,
+  ) {
+    // El acceso va aparte: filtrar por usuario en la carga dejaría fuera a los
+    // demás miembros y, al guardar, perderían la meta.
+    const esMiembro = await em.existsBy(Meta, {
+      id,
+      users: { id: currentUser.id },
     });
-    if (!meta) throw new NotFoundException(`Meta con id ${id} no encontrada para este usuario`);
-    return meta;
+    if (!esMiembro) {
+      throw new NotFoundException(
+        `Meta con id ${id} no encontrada para este usuario`,
+      );
+    }
+    return em.findOneOrFail(Meta, {
+      where: { id },
+      relations: [
+        'users',
+        'presupuesto',
+        'presupuesto.card',
+        'card',
+        'account',
+      ],
+    });
   }
 
+  /** Movimientos, presupuesto y meta se guardan juntos: si algo falla, nada cambia. */
   async update(id: number, dto: UpdateMetaDto, currentUser: User) {
-    const meta = await this.findOne(id, currentUser);
+    return this.metaRepository.manager.transaction(async (em) => {
+      await bloquear(em, Meta, id);
+      const meta = await this.findOne(id, currentUser, em);
 
-    if (dto.type && dto.type !== meta.type) {
-      if (dto.type === 'gasto' && !dto.presupuestoId && !meta.presupuesto) {
-        throw new BadRequestException('presupuestoId es requerido para metas de gasto');
-      }
-      if (dto.type === 'ahorro' && !dto.cardId && !meta.card && !dto.accountId && !meta.account) {
-        throw new BadRequestException('cardId o accountId es requerido para metas de ahorro');
-      }
-    }
-
-    // Reenviar el recurso que la meta ya tenía no es un cambio: un miembro puede
-    // editarla aunque ese recurso sea de quien la compartió.
-    if (dto.presupuestoId && dto.presupuestoId !== meta.presupuesto?.id) {
-      meta.presupuesto = await this.access.presupuesto(dto.presupuestoId, currentUser.id);
-    }
-
-    if (dto.cardId && dto.cardId !== meta.card?.id) {
-      meta.card = await this.access.card(dto.cardId, currentUser.id);
-    }
-
-    if (dto.accountId && dto.accountId !== meta.account?.id) {
-      meta.account = await this.access.account(dto.accountId, currentUser.id);
-    }
-
-    if (dto.completed === true && !meta.completed) {
-      await this.executeCompletion(meta);
-    }
-
-    if (dto.progreso !== undefined && !dto.completed) {
-      if (meta.type === 'gasto' && meta.presupuesto) {
-        const oldPorcentaje = Number(meta.presupuesto.porcentajeCumplido) || 0;
-        const newPorcentaje = dto.progreso;
-
-        meta.presupuesto.porcentajeCumplido = newPorcentaje;
-        await this.presupuestoRepository.save(meta.presupuesto);
-
-        if (newPorcentaje > oldPorcentaje && meta.presupuesto.card) {
-          const delta = newPorcentaje - oldPorcentaje;
-          const amount = (delta / 100) * (Number(meta.presupuesto.presupuesto) || 0);
-
-          if (amount > 0) {
-            await this.transactionService.create({
-              transactionType: TransactionType.WITHDRAW,
-              amount,
-              description: `Progreso de meta: ${meta.name}`,
-              cardId: meta.presupuesto.card.id,
-              category: TransactionCategory.OTHER_EXPENSE,
-              skipBalanceCheck: true,
-            });
-          }
+      if (dto.type && dto.type !== meta.type) {
+        if (dto.type === 'gasto' && !dto.presupuestoId && !meta.presupuesto) {
+          throw new BadRequestException(
+            'presupuestoId es requerido para metas de gasto',
+          );
         }
-      } else if (meta.type === 'ahorro') {
-        const oldProgreso = Number(meta.progreso) || 0;
-        const newProgreso = dto.progreso;
-
-        if (newProgreso > oldProgreso) {
-          const delta = newProgreso - oldProgreso;
-          const amount = (delta / 100) * (Number(meta.amount) || 0);
-
-          if (amount > 0) {
-            const targetCard = meta.card;
-            const targetAccount = meta.account;
-
-            if (targetCard) {
-              await this.transactionService.create({
-                transactionType: TransactionType.DEPOSIT,
-                amount,
-                description: `Progreso de meta: ${meta.name}`,
-                cardId: targetCard.id,
-                category: TransactionCategory.OTHER_INCOME,
-              });
-            } else if (targetAccount) {
-              const accountCards = await this.cardRepository.find({
-                where: { account: { id: targetAccount.id } },
-              });
-              if (accountCards.length === 0) {
-                throw new BadRequestException('La cuenta no tiene tarjetas asociadas para depositar el progreso');
-              }
-              await this.transactionService.create({
-                transactionType: TransactionType.DEPOSIT,
-                amount,
-                description: `Progreso de meta: ${meta.name}`,
-                cardId: accountCards[0].id,
-                category: TransactionCategory.OTHER_INCOME,
-              });
-            }
-          }
+        if (
+          dto.type === 'ahorro' &&
+          !dto.cardId &&
+          !meta.card &&
+          !dto.accountId &&
+          !meta.account
+        ) {
+          throw new BadRequestException(
+            'cardId o accountId es requerido para metas de ahorro',
+          );
         }
       }
-    }
 
-    Object.assign(meta, dto);
+      // Reenviar el recurso que la meta ya tenía no es un cambio: un miembro puede
+      // editarla aunque ese recurso sea de quien la compartió.
+      if (dto.presupuestoId && dto.presupuestoId !== meta.presupuesto?.id) {
+        meta.presupuesto = await this.access.presupuesto(
+          dto.presupuestoId,
+          currentUser.id,
+          em,
+        );
+      }
 
-    if (dto.userIds) {
-      meta.users = await this.userRepository.find({ where: { id: In(dto.userIds) } });
-    }
+      if (dto.cardId && dto.cardId !== meta.card?.id) {
+        meta.card = await this.access.card(dto.cardId, currentUser.id, em);
+      }
 
-    return this.metaRepository.save(meta);
+      if (dto.accountId && dto.accountId !== meta.account?.id) {
+        meta.account = await this.access.account(
+          dto.accountId,
+          currentUser.id,
+          em,
+        );
+      }
+
+      // La columna es entera.
+      const progreso =
+        dto.progreso === undefined ? meta.progreso : Math.round(dto.progreso);
+
+      if (dto.completed === true && !meta.completed) {
+        await this.completar(meta, currentUser.id, em);
+      } else if (dto.progreso !== undefined && !dto.completed) {
+        await this.avanzar(meta, progreso, currentUser.id, em);
+      }
+
+      Object.assign(meta, dto, { progreso });
+
+      if (dto.userIds) {
+        meta.users = await em.find(User, { where: { id: In(dto.userIds) } });
+      }
+
+      return em.save(meta);
+    });
   }
 
-  private async executeCompletion(meta: Meta) {
+  private async avanzar(
+    meta: Meta,
+    progreso: number,
+    userId: number,
+    em: EntityManager,
+  ) {
+    const description = `Progreso de meta: ${meta.name}`;
     if (meta.type === 'gasto' && meta.presupuesto) {
-      const card = meta.presupuesto.card;
-      if (!card) throw new BadRequestException('El presupuesto no tiene una tarjeta asociada');
-
-      const budgetTotal = Number(meta.presupuesto.presupuesto) || 0;
-      const porcentaje = Number(meta.presupuesto.porcentajeCumplido) || 0;
-      const usedAmount = (porcentaje / 100) * budgetTotal;
-      const remaining = budgetTotal - usedAmount;
-      if (Number(meta.amount) > remaining) {
-        throw new BadRequestException('Fondos insuficientes en el presupuesto para completar la meta');
+      const presupuesto = await this.presupuestoDe(meta.presupuesto.id, em);
+      const avance = progreso - presupuesto.porcentajeCumplido;
+      const amount = (avance / 100) * Number(presupuesto.presupuesto);
+      if (amount > 0 && presupuesto.card) {
+        await this.gastar(presupuesto.card.id, amount, description, userId, em);
       }
-
-      await this.transactionService.create({
-        transactionType: TransactionType.WITHDRAW,
-        amount: Number(meta.amount),
-        description: `Meta completada: ${meta.name}`,
-        cardId: card.id,
-        category: TransactionCategory.OTHER_EXPENSE,
-        skipBalanceCheck: true,
-      });
-
-      const newUsed = usedAmount + Number(meta.amount);
-      meta.presupuesto.porcentajeCumplido = budgetTotal > 0 ? (newUsed / budgetTotal) * 100 : 0;
-      await this.presupuestoRepository.save(meta.presupuesto);
+      presupuesto.porcentajeCumplido = progreso;
+      meta.presupuesto = await em.save(presupuesto);
     } else if (meta.type === 'ahorro') {
-      const targetCard = meta.card;
-      const targetAccount = meta.account;
+      const amount = ((progreso - meta.progreso) / 100) * Number(meta.amount);
+      if (amount > 0) await this.ahorrar(meta, amount, description, userId, em);
+    }
+  }
 
-      if (!targetCard && !targetAccount) {
-        throw new BadRequestException('La meta de ahorro no tiene tarjeta o cuenta asociada');
+  private async completar(meta: Meta, userId: number, em: EntityManager) {
+    if (meta.type === 'gasto' && meta.presupuesto) {
+      const presupuesto = await this.presupuestoDe(meta.presupuesto.id, em);
+      if (!presupuesto.card) {
+        throw new BadRequestException(
+          'El presupuesto no tiene una tarjeta asociada',
+        );
       }
 
-      const currentProgreso = Number(meta.progreso) || 0;
-      const remainingPct = Math.max(0, 100 - currentProgreso);
-      const remainingAmount = (remainingPct / 100) * (Number(meta.amount) || 0);
+      const total = Number(presupuesto.presupuesto) || 0;
+      const usado = (presupuesto.porcentajeCumplido / 100) * total;
+      const amount = Number(meta.amount);
+      if (amount > total - usado) {
+        throw new BadRequestException(
+          'Fondos insuficientes en el presupuesto para completar la meta',
+        );
+      }
 
-      if (remainingAmount <= 0) return;
-
-      if (targetCard) {
-        await this.transactionService.create({
-          transactionType: TransactionType.DEPOSIT,
-          amount: remainingAmount,
-          description: `Meta de ahorro completada: ${meta.name}`,
-          cardId: targetCard.id,
-          category: TransactionCategory.OTHER_INCOME,
-        });
-      } else if (targetAccount) {
-        const accountCards = await this.cardRepository.find({
-          where: { account: { id: targetAccount.id } },
-        });
-        if (accountCards.length === 0) {
-          throw new BadRequestException('La cuenta no tiene tarjetas asociadas para depositar');
-        }
-        await this.transactionService.create({
-          transactionType: TransactionType.DEPOSIT,
-          amount: remainingAmount,
-          description: `Meta de ahorro completada: ${meta.name}`,
-          cardId: accountCards[0].id,
-          category: TransactionCategory.OTHER_INCOME,
-        });
+      await this.gastar(
+        presupuesto.card.id,
+        amount,
+        `Meta completada: ${meta.name}`,
+        userId,
+        em,
+      );
+      // La columna es entera.
+      presupuesto.porcentajeCumplido = Math.round(
+        ((usado + amount) / total) * 100,
+      );
+      meta.presupuesto = await em.save(presupuesto);
+    } else if (meta.type === 'ahorro') {
+      if (!meta.card && !meta.account) {
+        throw new BadRequestException(
+          'La meta de ahorro no tiene tarjeta o cuenta asociada',
+        );
+      }
+      const falta = Math.max(0, 100 - meta.progreso);
+      const amount = (falta / 100) * Number(meta.amount);
+      if (amount > 0) {
+        await this.ahorrar(
+          meta,
+          amount,
+          `Meta de ahorro completada: ${meta.name}`,
+          userId,
+          em,
+        );
       }
     }
+  }
+
+  private async presupuestoDe(id: number, em: EntityManager) {
+    await bloquear(em, Presupuesto, id);
+    return em.findOneOrFail(Presupuesto, {
+      where: { id },
+      relations: ['card'],
+    });
+  }
+
+  private gastar(
+    cardId: number,
+    amount: number,
+    description: string,
+    userId: number,
+    em: EntityManager,
+  ) {
+    return this.transactionService.createForUser(
+      {
+        transactionType: TransactionType.WITHDRAW,
+        category: TransactionCategory.OTHER_EXPENSE,
+        amount,
+        description,
+        cardId,
+      },
+      userId,
+      em,
+    );
+  }
+
+  private async ahorrar(
+    meta: Meta,
+    amount: number,
+    description: string,
+    userId: number,
+    em: EntityManager,
+  ) {
+    const card =
+      meta.card ??
+      (meta.account &&
+        (await em.findOne(Card, {
+          where: { account: { id: meta.account.id } },
+          order: { id: 'ASC' },
+        })));
+    if (!card) {
+      throw new BadRequestException(
+        'La cuenta no tiene tarjetas asociadas para depositar',
+      );
+    }
+    return this.transactionService.createForUser(
+      {
+        transactionType: TransactionType.DEPOSIT,
+        category: TransactionCategory.OTHER_INCOME,
+        amount,
+        description,
+        cardId: card.id,
+      },
+      userId,
+      em,
+    );
   }
 
   async remove(id: number, currentUser: User) {
