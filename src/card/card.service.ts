@@ -18,12 +18,12 @@ export class CardService {
     private readonly accountRepository: Repository<Account>,
   ) {}
 
-  async createForUser(dto: CreateCardDto, userId: number) {
+  private async accountForUser(accountId: number, userId: number) {
     const account = await this.accountRepository
       .createQueryBuilder('account')
       .leftJoin('account.owner', 'owner')
       .leftJoin('account.users', 'users')
-      .where('account.id = :accountId', { accountId: dto.account })
+      .where('account.id = :accountId', { accountId })
       .andWhere('(owner.id = :userId OR users.id = :userId)', { userId })
       .getOne();
 
@@ -31,9 +31,11 @@ export class CardService {
       throw new ForbiddenException('No access to this account.');
     }
 
-    if (!account)
-      throw new ForbiddenException('Account does not belong to this user.');
+    return account;
+  }
 
+  async createForUser(dto: CreateCardDto, userId: number) {
+    const account = await this.accountForUser(dto.account, userId);
     const card = this.cardRepository.create({
       number: dto.number,
       account,
@@ -83,7 +85,10 @@ export class CardService {
   }
   async updateForUser(id: number, dto: UpdateCardDto, userId: number) {
     const card = await this.findOneForUser(id, userId);
-    Object.assign(card, dto);
+    if (dto.number) card.number = dto.number;
+    if (dto.account && dto.account !== card.account.id) {
+      card.account = await this.accountForUser(dto.account, userId);
+    }
     return this.cardRepository.save(card);
   }
 

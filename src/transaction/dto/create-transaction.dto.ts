@@ -1,4 +1,4 @@
-import { IsNumber, IsString, IsNotEmpty, IsIn, IsOptional, IsBoolean } from 'class-validator';
+import { IsNumber, IsString, IsNotEmpty, IsIn, IsPositive } from 'class-validator';
 import { TransactionType } from '../enum/transaction-type.enum';
 import { TransactionCategory } from '../enum/transaction-category.enum';
 import { Transform } from 'class-transformer';
@@ -14,6 +14,7 @@ export class CreateTransactionDto {
   @IsIn(Object.values(TransactionCategory)) 
   category: TransactionCategory;
   @IsNumber()
+  @IsPositive()
   amount: number;
 
   @IsString()
@@ -22,8 +23,4 @@ export class CreateTransactionDto {
 
   @IsNumber()
   cardId: number;
-
-  @IsOptional()
-  @IsBoolean()
-  skipBalanceCheck?: boolean;
 }

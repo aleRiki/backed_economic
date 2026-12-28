@@ -9,6 +9,7 @@ import { UpdateMetaDto } from './dto/update-meta.dto';
 import { Presupuesto } from 'src/presupuesto/entities/presupuesto.entity';
 import { Card } from 'src/card/entities/card.entity';
 import { Account } from 'src/accounts/entities/account.entity';
+import { AccessService } from 'src/common/access/access.service';
 import { TransactionService } from 'src/transaction/transaction.service';
 import { TransactionType } from 'src/transaction/enum/transaction-type.enum';
 import { TransactionCategory } from 'src/transaction/enum/transaction-category.enum';
@@ -24,8 +25,7 @@ export class MetasService {
     private readonly presupuestoRepository: Repository<Presupuesto>,
     @InjectRepository(Card)
     private readonly cardRepository: Repository<Card>,
-    @InjectRepository(Account)
-    private readonly accountRepository: Repository<Account>,
+    private readonly access: AccessService,
     private readonly transactionService: TransactionService,
   ) {}
 
@@ -41,16 +41,13 @@ export class MetasService {
       if (!dto.presupuestoId) {
         throw new BadRequestException('presupuestoId es requerido para metas de gasto');
       }
-      presupuesto = await this.presupuestoRepository.findOne({ where: { id: dto.presupuestoId } });
-      if (!presupuesto) throw new NotFoundException('Presupuesto no encontrado');
+      presupuesto = await this.access.presupuesto(dto.presupuestoId, userId);
     } else if (dto.type === 'ahorro') {
       if (dto.cardId) {
-        card = await this.cardRepository.findOne({ where: { id: dto.cardId }, relations: ['account'] });
-        if (!card) throw new NotFoundException('Tarjeta no encontrada');
+        card = await this.access.card(dto.cardId, userId);
       }
       if (dto.accountId) {
-        account = await this.accountRepository.findOne({ where: { id: dto.accountId } });
-        if (!account) throw new NotFoundException('Cuenta no encontrada');
+        account = await this.access.account(dto.accountId, userId);
       }
       if (!card && !account) {
         throw new BadRequestException('cardId o accountId es requerido para metas de ahorro');
@@ -102,22 +99,18 @@ export class MetasService {
       }
     }
 
-    if (dto.presupuestoId) {
-      const presupuesto = await this.presupuestoRepository.findOne({ where: { id: dto.presupuestoId } });
-      if (!presupuesto) throw new NotFoundException('Presupuesto no encontrado');
-      meta.presupuesto = presupuesto;
+    // Reenviar el recurso que la meta ya tenía no es un cambio: un miembro puede
+    // editarla aunque ese recurso sea de quien la compartió.
+    if (dto.presupuestoId && dto.presupuestoId !== meta.presupuesto?.id) {
+      meta.presupuesto = await this.access.presupuesto(dto.presupuestoId, currentUser.id);
     }
 
-    if (dto.cardId) {
-      const card = await this.cardRepository.findOne({ where: { id: dto.cardId }, relations: ['account'] });
-      if (!card) throw new NotFoundException('Tarjeta no encontrada');
-      meta.card = card;
+    if (dto.cardId && dto.cardId !== meta.card?.id) {
+      meta.card = await this.access.card(dto.cardId, currentUser.id);
     }
 
-    if (dto.accountId) {
-      const account = await this.accountRepository.findOne({ where: { id: dto.accountId } });
-      if (!account) throw new NotFoundException('Cuenta no encontrada');
-      meta.account = account;
+    if (dto.accountId && dto.accountId !== meta.account?.id) {
+      meta.account = await this.access.account(dto.accountId, currentUser.id);
     }
 
     if (dto.completed === true && !meta.completed) {

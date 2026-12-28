@@ -1,6 +1,5 @@
 import { Transform } from 'class-transformer';
-import { IsEmail, IsEnum, IsOptional, IsString, MinLength } from 'class-validator';
-import { Role } from '../enums/role.enum';
+import { IsEmail, IsOptional, IsString, MinLength } from 'class-validator';
 
 export class RegisterDto {
   @IsString()
@@ -10,12 +9,13 @@ export class RegisterDto {
   @IsEmail()
   email: string;
 
-  @IsEnum(Role)
+  /** La web y la app lo envían; se acepta por compatibilidad y se ignora. */
+  @IsString()
   @IsOptional()
-  rol?: Role;
+  rol?: string;
 
   @IsString()
   @MinLength(6)
-  @Transform(({ value }) => value.trim())
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   password: string;
 }

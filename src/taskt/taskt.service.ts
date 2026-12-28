@@ -4,7 +4,7 @@ import { Repository } from 'typeorm';
 import { Taskt } from './entities/taskt.entity';
 import { User } from 'src/users/entities/user.entity';
 import { Presupuesto } from 'src/presupuesto/entities/presupuesto.entity';
-import { Card } from 'src/card/entities/card.entity';
+import { AccessService } from 'src/common/access/access.service';
 import { CreateTasktDto } from './dto/create-taskt.dto';
 import { UpdateTasktDto } from './dto/update-taskt.dto';
 import { TransactionService } from 'src/transaction/transaction.service';
@@ -20,8 +20,7 @@ export class TasktService {
     private userRepository: Repository<User>,
     @InjectRepository(Presupuesto)
     private presupuestoRepository: Repository<Presupuesto>,
-    @InjectRepository(Card)
-    private cardRepository: Repository<Card>,
+    private access: AccessService,
     private transactionService: TransactionService,
   ) {}
 
@@ -29,11 +28,10 @@ export class TasktService {
     const creator = await this.userRepository.findOne({ where: { id: creatorId } });
     if (!creator) throw new NotFoundException('Creator not found');
 
-    const presupuesto = await this.presupuestoRepository.findOne({
-      where: { id: dto.presupuestoId },
-      relations: ['card'],
-    });
-    if (!presupuesto) throw new NotFoundException('Presupuesto not found');
+    const presupuesto = await this.access.presupuesto(
+      dto.presupuestoId,
+      creatorId,
+    );
 
     const usersToAssign = [creator];
     if (dto.userIds && dto.userIds.length > 0) {
@@ -85,19 +83,8 @@ export class TasktService {
   }
 
   async markAsCompleted(id: number, userId: number, amount?: number) {
-    console.log('📥 markAsCompleted llamado:', { id, userId, amount });
 
     const task = await this.findOne(id, userId);
-    console.log('📦 Tarea encontrada:', {
-      id: task.id,
-      title: task.title,
-      isCompleted: task.isCompleted,
-      presupuestoId: task.presupuesto?.id,
-      presupuestoNombre: task.presupuesto?.name,
-      presupuestoTotal: task.presupuesto?.presupuesto,
-      porcentajeCumplido: task.presupuesto?.porcentajeCumplido,
-      cardId: task.presupuesto?.card?.id,
-    });
 
     if (task.isCompleted) {
       throw new BadRequestException('Task is already completed');
@@ -108,7 +95,6 @@ export class TasktService {
     }
 
     const spentAmount = amount !== undefined ? amount : Number(task.spentAmount);
-    console.log('💰 spentAmount calculado:', { spentAmount, amountReceived: amount, taskSpentAmount: task.spentAmount });
     if (spentAmount <= 0) {
       throw new BadRequestException('Must provide a valid spent amount');
     }
@@ -122,16 +108,7 @@ export class TasktService {
     const porcentaje = Number(task.presupuesto.porcentajeCumplido) || 0;
     const usedAmount = (porcentaje / 100) * budgetTotal;
     const remaining = budgetTotal - usedAmount;
-    console.log('📊 Chequeo de fondos:', {
-      budgetTotal,
-      porcentaje,
-      usedAmount,
-      remaining,
-      spentAmount,
-      sufice: spentAmount <= remaining,
-    });
     if (spentAmount > remaining) {
-      console.log('❌ Fondos insuficientes');
       throw new BadRequestException('Fondos insuficientes en el presupuesto para completar la tarea');
     }
 

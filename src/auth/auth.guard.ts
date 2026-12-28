@@ -3,35 +3,57 @@ import {
   ExecutionContext,
   Injectable,
   UnauthorizedException,
-} from "@nestjs/common";
-import { JwtService } from "@nestjs/jwt";
-import { Request } from "express";
-import { jwtConstants } from "./constants/jwt.constant";
+} from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import { JwtService } from '@nestjs/jwt';
+import type { Request } from 'express';
+import type { ActiveUserInterface } from 'src/common/interfaces/active-user.interface';
+import { UsersService } from 'src/users/users.service';
+import { IS_PUBLIC_KEY } from './decorators/public.decorator';
 
+/** Guard global: toda ruta exige sesión salvo las marcadas con `@Public()`. */
 @Injectable()
 export class AuthGuard implements CanActivate {
-  constructor(private readonly jwtService: JwtService) {}
+  constructor(
+    private readonly jwtService: JwtService,
+    private readonly usersService: UsersService,
+    private readonly reflector: Reflector,
+  ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const request = context.switchToHttp().getRequest();
-    const token = this.extractTokenFromHeader(request);
+    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (isPublic) return true;
 
-    if (!token) {
+    const request = context
+      .switchToHttp()
+      .getRequest<Request & { user: ActiveUserInterface }>();
+    const token = this.extractTokenFromHeader(request);
+    if (!token) throw new UnauthorizedException();
+
+    let id: number;
+    try {
+      ({ id } = await this.jwtService.verifyAsync<{ id: number }>(token));
+    } catch {
       throw new UnauthorizedException();
     }
 
- try {
-  const payload = await this.jwtService.verifyAsync(token);
-  request.user = payload;
-} catch {
-  throw new UnauthorizedException();
-}
-
+    // El token vive un día: el usuario y su rol se leen de la base.
+    const user = id ? await this.usersService.findActive(id) : null;
+    if (!user) throw new UnauthorizedException();
+    request.user = {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+    };
     return true;
   }
 
   private extractTokenFromHeader(request: Request) {
-    const [type, token] = request.headers.authorization?.split(" ") ?? [];
-    return type === "Bearer" ? token : undefined;
+    const [type, token] = request.headers.authorization?.split(' ') ?? [];
+    return type === 'Bearer' ? token : undefined;
   }
 }

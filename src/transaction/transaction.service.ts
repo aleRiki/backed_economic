@@ -8,10 +8,15 @@ import { In, Repository } from 'typeorm';
 import { Transaction } from './entities/transaction.entity';
 import { Card } from 'src/card/entities/card.entity';
 import { Account } from 'src/accounts/entities/account.entity';
-import { User } from 'src/users/entities/user.entity';
+import { AccessService } from 'src/common/access/access.service';
 import { CreateTransactionDto } from './dto/create-transaction.dto';
 import { UpdateTransactionDto } from './dto/update-transaction.dto';
 import { TransactionType } from './enum/transaction-type.enum';
+
+/** `skipBalanceCheck` es interno: nunca llega desde el cliente. */
+type InternalTransaction = CreateTransactionDto & {
+  skipBalanceCheck?: boolean;
+};
 
 @Injectable()
 export class TransactionService {
@@ -22,13 +27,21 @@ export class TransactionService {
     private cardRepository: Repository<Card>,
     @InjectRepository(Account)
     private accountRepository: Repository<Account>,
+    private readonly access: AccessService,
   ) {}
+
+  /** Entrada pública: exige que la tarjeta sea del usuario o compartida con él. */
+  async createForUser(dto: CreateTransactionDto, userId: number) {
+    await this.access.card(dto.cardId, userId);
+    return this.create(dto);
+  }
 
   /**
    * Crea una nueva transacción (depósito o retiro) y actualiza los balances de la tarjeta y la cuenta.
    * La lógica para el retiro ('withdraw') y el depósito ('deposit') es manejada.
    */
-async create(createTransactionDto: CreateTransactionDto) {
+  /** Uso interno: quien llama ya comprobó el acceso a la tarjeta. */
+  async create(createTransactionDto: InternalTransaction) {
     // 1. Desestructurar DTO
     // ✅ CORRECCIÓN: Incluir 'category' en la desestructuración
     const { transactionType, category, amount, description, cardId, skipBalanceCheck } = createTransactionDto;
@@ -123,15 +136,12 @@ async create(createTransactionDto: CreateTransactionDto) {
     });
   }
 
-  async findAll() {
-    return this.transactionRepository.find({
-      relations: ['card', 'card.account'],
-    });
-  }
-
-  async findOne(id: number) {
+  async findOneForUser(id: number, userId: number) {
     const transaction = await this.transactionRepository.findOne({
-      where: { id },
+      where: [
+        { id, card: { account: { owner: { id: userId } } } },
+        { id, card: { account: { users: { id: userId } } } },
+      ],
       relations: ['card', 'card.account'],
     });
     if (!transaction) {
@@ -144,16 +154,19 @@ async create(createTransactionDto: CreateTransactionDto) {
   // Métodos CRUD básicos restantes
   // --------------------------------------------------------------------------------------------------
 
-  async update(id: number, updateTransactionDto: UpdateTransactionDto) {
+  async updateForUser(
+    id: number,
+    _dto: UpdateTransactionDto,
+    userId: number,
+  ) {
+    await this.findOneForUser(id, userId);
     // Implementar lógica de reversión de balance y nueva aplicación aquí si fuera necesario
     return `This action updates transaction #${id}`;
   }
 
-  async remove(id: number) {
-    const result = await this.transactionRepository.delete(id);
-    if (result.affected === 0) {
-      throw new NotFoundException(`Transaction with ID ${id} not found.`);
-    }
+  async removeForUser(id: number, userId: number) {
+    await this.findOneForUser(id, userId);
+    await this.transactionRepository.delete(id);
     return { message: `Transaction with ID ${id} deleted.` };
   }
 }

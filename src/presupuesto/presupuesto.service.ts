@@ -3,7 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In } from 'typeorm';
 
 import { Presupuesto } from './entities/presupuesto.entity';
-import { Card } from 'src/card/entities/card.entity';
+import { AccessService } from 'src/common/access/access.service';
 import { User } from 'src/users/entities/user.entity';
 
 import { CreatePresupuestoDto } from './dto/create-presupuesto.dto';
@@ -17,25 +17,22 @@ export class PresupuestoService {
   constructor(
     @InjectRepository(Presupuesto)
     private readonly presupuestoRepository: Repository<Presupuesto>,
-    @InjectRepository(Card)
-    private readonly cardRepository: Repository<Card>,
+    private readonly access: AccessService,
     @InjectRepository(User)
     private readonly userRepository: Repository<User>,
     private readonly transactionService: TransactionService,
   ) {}
 
   async create(dto: CreatePresupuestoDto, currentUser: User) {
-    const card = await this.cardRepository.findOne({ where: { id: dto.cardId } });
-    if (!card) {
-      throw new NotFoundException(`Card con ID ${dto.cardId} no encontrada`);
-    }
+    const card = await this.access.card(dto.cardId, currentUser.id);
 
     let users: User[] = [];
     if (dto.userIds && dto.userIds.length > 0) {
       users = await this.userRepository.find({ where: { id: In(dto.userIds) } });
     }
 
-    users.push(currentUser);
+    // Desde la base: `users` tiene cascade y guardaría los datos de la sesión.
+    users.push(await this.userRepository.findOneByOrFail({ id: currentUser.id }));
 
     const presupuesto = this.presupuestoRepository.create({
       name: dto.name,
@@ -76,10 +73,9 @@ export class PresupuestoService {
     const oldPorcentaje = Number(presupuesto.porcentajeCumplido);
     const newPorcentaje = dto.porcentajeCumplido !== undefined ? Number(dto.porcentajeCumplido) : oldPorcentaje;
 
-    if (dto.cardId) {
-      const card = await this.cardRepository.findOne({ where: { id: dto.cardId } });
-      if (!card) throw new NotFoundException(`Card con ID ${dto.cardId} no encontrada`);
-      presupuesto.card = card;
+    // Un miembro puede reenviar la tarjeta actual aunque no sea suya.
+    if (dto.cardId && dto.cardId !== presupuesto.card?.id) {
+      presupuesto.card = await this.access.card(dto.cardId, currentUser.id);
     }
 
     if (dto.userIds) {
