@@ -60,13 +60,14 @@ export class UsersService {
 
   async update(id: number, dto: UpdateUserDto, actor: ActiveUserInterface) {
     const user = await this.findOne(id, actor);
-    if (dto.password && actor.id === id) {
+    // Reenviar el propio no lo cambia: pasarlo a minúsculas podría igualarlo al de
+    // otra cuenta antigua que solo se distinga en eso.
+    const cambiaEmail = dto.email && dto.email !== user.email.toLowerCase();
+    if ((dto.password || cambiaEmail) && actor.id === id) {
       await this.assertClaveActual(id, dto.passwordActual);
     }
     if (dto.name) user.name = dto.name;
-    // Reenviar el propio no lo cambia: pasarlo a minúsculas podría igualarlo al de
-    // otra cuenta antigua que solo se distinga en eso.
-    if (dto.email && dto.email !== user.email.toLowerCase()) {
+    if (dto.email && cambiaEmail) {
       await this.assertEmailFree(dto.email);
       user.email = dto.email;
     }
@@ -130,13 +131,13 @@ export class UsersService {
   }
 
   /** Tener la sesión abierta no basta para quedarse con la cuenta. */
-  private async assertClaveActual(id: number, clave = '') {
+  private async assertClaveActual(id: number, clave?: string | null) {
     const { password } = await this.usersRepository.findOneOrFail({
       where: { id },
       select: ['id', 'password'],
     });
     // 400 y no 401: la sesión es válida y los clientes la cierran con un 401.
-    if (!(await bcrypt.compare(clave, password))) {
+    if (!(await bcrypt.compare(clave ?? '', password))) {
       throw new BadRequestException('La contraseña actual no es correcta');
     }
   }

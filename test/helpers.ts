@@ -42,16 +42,14 @@ export class Entorno {
     return new Entorno(app, app.get(DataSource));
   }
 
-  /** Vacía las tablas. Se niega a tocar una base que no sea de tests. */
+  /** Vacía las tablas sin reiniciar los id: el límite de intentos cuenta por persona. Se niega a tocar una base que no sea de tests. */
   async limpiar() {
     const base = this.db.options.database;
     if (typeof base !== 'string' || !base.endsWith('_test')) {
       throw new Error('limpiar() solo funciona contra una base *_test');
     }
     const tablas = this.db.entityMetadatas.map((m) => `"${m.tableName}"`);
-    await this.db.query(
-      `TRUNCATE ${[...new Set(tablas)].join(', ')} RESTART IDENTITY CASCADE`,
-    );
+    await this.db.query(`TRUNCATE ${[...new Set(tablas)].join(', ')} CASCADE`);
   }
 
   async usuario(role: Role = Role.USER): Promise<Sesion> {

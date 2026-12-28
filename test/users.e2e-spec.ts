@@ -110,9 +110,58 @@ it('para cambiar la propia clave hay que saber la actual', async () => {
   await cambiar(admin, u.id).expect(200);
 });
 
+it('una clave actual vacía se rechaza sin romper el servidor', async () => {
+  const u = await e.usuario();
+  await e
+    .pedir('patch', `/users/${u.id}`, u, {
+      password: 'Otra-Clave-Larga-2',
+      passwordActual: null,
+    })
+    .expect(400);
+});
+
+it('para cambiar el propio correo hay que saber la contraseña', async () => {
+  const [u, admin] = [await e.usuario(), await e.usuario(Role.ADMIN)];
+  const cambiar = (quien: typeof u, cuerpo: object) =>
+    e.pedir('patch', `/users/${u.id}`, quien, cuerpo);
+  const email = 'nuevo@example.test';
+  await cambiar(u, { email }).expect(400);
+  await cambiar(u, { email, passwordActual: 'No-Es-Esta-1' }).expect(400);
+  expect((await guardado(u.id)).email).toBe(u.email);
+  await cambiar(u, { email, passwordActual: CLAVE }).expect(200);
+  // Reenviar el mismo, o cambiar solo el nombre, no la pide.
+  await cambiar(u, { email, name: 'Otro' }).expect(200);
+  await cambiar(admin, { email: 'repuesto@example.test' }).expect(200);
+});
+
+it('limita los intentos de adivinar la clave actual, por persona', async () => {
+  const [u, otra] = [await e.usuario(), await e.usuario()];
+  const probar = (quien: typeof u, ip: string, passwordActual: string) =>
+    e
+      .pedir('patch', `/users/${quien.id}`, quien, {
+        password: 'Otra-Clave-Larga-2',
+        passwordActual,
+      })
+      .set('X-Forwarded-For', ip);
+  for (let i = 1; i <= 5; i++) {
+    await probar(u, `10.1.0.${i}`, 'No-Es-Esta-1').expect(400);
+  }
+  await probar(u, '10.1.0.9', CLAVE).expect(429);
+  await probar(otra, '10.1.0.9', CLAVE).expect(200);
+  // Lo que no comprueba la clave sigue funcionando.
+  for (let i = 0; i < 7; i++) {
+    await e.pedir('patch', `/users/${u.id}`, u, { name: `N${i}` }).expect(200);
+  }
+});
+
 it('no deja tomar el email de otro usuario', async () => {
   const [a, b] = [await e.usuario(), await e.usuario()];
-  await e.pedir('patch', `/users/${a.id}`, a, { email: b.email }).expect(400);
+  await e
+    .pedir('patch', `/users/${a.id}`, a, {
+      email: b.email,
+      passwordActual: CLAVE,
+    })
+    .expect(400);
   await e.pedir('patch', `/users/${a.id}`, a, { email: a.email }).expect(200);
 });
 

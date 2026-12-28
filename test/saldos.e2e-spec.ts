@@ -863,6 +863,64 @@ describe('el avance de un presupuesto es exacto', () => {
     expect(await e.saldo(card.id)).toBe(60);
   });
 
+  it('bajar el avance no se admite: ese dinero ya salió de la tarjeta', async () => {
+    const { card } = await e.tarjeta(ana);
+    const { id } = await presupuesto(ana, card.id, { presupuesto: 100 });
+    const cambiar = (cuerpo: object) =>
+      e.pedir('patch', `/presupuesto/${id}`, ana, cuerpo);
+    await cambiar({ porcentajeCumplido: 50 }).expect(200);
+    for (const menos of [
+      { porcentajeCumplido: 0 },
+      { porcentajeCumplido: 49 },
+      { usado: 49.99 },
+    ]) {
+      const { body } = await cambiar({ name: 'Z', ...menos }).expect(400);
+      expect((body as { message: string }).message).toMatch(/no puede bajar/);
+    }
+    await cambiar({ porcentajeCumplido: 50 }).expect(200);
+    expect(await avance(id)).toBe(50);
+    expect(await e.saldo(card.id)).toBe(50);
+  });
+
+  it('tras avanzar una meta, el presupuesto no vuelve a cobrar lo mismo', async () => {
+    const { card } = await e.tarjeta(ana);
+    const { id } = await presupuesto(ana, card.id, { presupuesto: 100 });
+    const m = await crear(ana, '/metas', {
+      name: 'M',
+      type: 'gasto',
+      amount: 40,
+      presupuestoId: id,
+    });
+    await e.pedir('patch', `/metas/${m.id}`, ana, { progreso: 50 }).expect(200);
+    for (const [porcentajeCumplido, estado] of [
+      [30, 400],
+      [50, 200],
+      [60, 200],
+    ]) {
+      await e
+        .pedir('patch', `/presupuesto/${id}`, ana, { porcentajeCumplido })
+        .expect(estado);
+    }
+    expect(await e.saldo(card.id)).toBe(40);
+  });
+
+  it('se puede indicar el importe gastado, y se cobra justo eso', async () => {
+    const { card } = await e.tarjeta(ana);
+    const { id } = await presupuesto(ana, card.id, { presupuesto: 200 });
+    const cambiar = (usado: unknown) =>
+      e.pedir('patch', `/presupuesto/${id}`, ana, { usado });
+    await cambiar(12.5).expect(200);
+    expect(await e.saldo(card.id)).toBe(87.5);
+    await cambiar(12.5).expect(200);
+    await cambiar(15.07).expect(200);
+    expect(await e.saldo(card.id)).toBe(84.93);
+    for (const malo of [200.01, 16.001, -1, '16']) {
+      await cambiar(malo).expect(400);
+    }
+    expect(await e.saldo(card.id)).toBe(84.93);
+    expect(await avance(id)).toBe(8);
+  });
+
   it('respeta los presupuestos anteriores, que solo guardan el porcentaje', async () => {
     const { card } = await e.tarjeta(ana);
     const { id } = await presupuesto(ana, card.id, { presupuesto: 100 });

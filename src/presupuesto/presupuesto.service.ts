@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository, In } from 'typeorm';
 
@@ -109,7 +109,17 @@ export class PresupuestoService {
 
       // Reenviar el mismo porcentaje no es un avance.
       const objetivo =
-        porcentaje === anterior ? usado : parteDe(presupuesto, porcentaje);
+        dto.usado ??
+        (porcentaje === anterior ? usado : parteDe(presupuesto, porcentaje));
+      // Bajarlo no devuelve dinero: si se admitiera, volver a subirlo cobraría dos veces.
+      if (objetivo < usado) {
+        throw new BadRequestException(
+          'El progreso no puede bajar: ese dinero ya se descontó de la tarjeta.',
+        );
+      }
+      if (objetivo > usado && objetivo > Number(presupuesto.presupuesto)) {
+        throw new BadRequestException('El importe supera el presupuesto.');
+      }
       registrarUso(presupuesto, objetivo);
 
       const amount = centavos(objetivo - usado);

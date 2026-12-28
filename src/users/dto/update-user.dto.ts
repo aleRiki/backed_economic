@@ -16,7 +16,7 @@ export class UpdateUserDto extends PartialType(
   @IsOptional()
   rol?: string;
 
-  /** Obligatoria para cambiar la clave propia. Se recorta como en el login. */
+  /** Obligatoria para cambiar la clave o el correo propios. Se recorta como en el login. */
   @Recortado()
   @IsString()
   @IsOptional()
