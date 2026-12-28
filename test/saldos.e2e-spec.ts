@@ -329,14 +329,19 @@ describe('solo el dueño borra o mueve lo compartido', () => {
     const ruta = `/accounts/${account.id}`;
     await e.pedir('patch', ruta, beto, { balance: 5000 }).expect(403);
     expect(await saldoCuenta(account.id)).toBe(100);
-    // Editar otro dato reenviando el saldo que ya tenía no es cambiarlo.
     // Cambiar la moneda, o dejarla vacía, cambia lo que vale el saldo.
     await e.pedir('patch', ruta, beto, { type: 'CUP' }).expect(403);
-    for (const type of ['', null]) {
-      await e.pedir('patch', ruta, beto, { type }).expect(400);
-      await e.pedir('patch', ruta, ana, { type }).expect(400);
+    for (const vacio of [
+      { type: '' },
+      { type: '   ' },
+      { type: null },
+      { balance: null },
+    ]) {
+      await e.pedir('patch', ruta, beto, vacio).expect(400);
+      await e.pedir('patch', ruta, ana, vacio).expect(400);
     }
     await e.pedir('patch', ruta, beto, { typeAccount: 'personal' }).expect(403);
+    // Editar otro dato reenviando el saldo que ya tenía no es cambiarlo.
     await e
       .pedir('patch', ruta, beto, {
         name: 'Z',

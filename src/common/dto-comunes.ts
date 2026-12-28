@@ -1,12 +1,12 @@
 import { applyDecorators } from '@nestjs/common';
 import { Transform } from 'class-transformer';
 import {
-  IsByteLength,
   IsEmail,
   IsNumber,
   IsStrongPassword,
   Max,
   Min,
+  ValidateBy,
 } from 'class-validator';
 
 /** Lo que cabe en las columnas `decimal(10,2)` de saldos y movimientos. */
@@ -21,6 +21,9 @@ const texto = (cambio: (valor: string) => string) =>
     typeof value === 'string' ? cambio(value) : value,
   );
 
+/** Texto sin espacios alrededor. */
+export const Recortado = () => texto((v) => v.trim());
+
 /** El mismo correo con otras mayúsculas o espacios es la misma cuenta. */
 export const Correo = () =>
   applyDecorators(
@@ -31,11 +34,23 @@ export const Correo = () =>
 /** Se recorta como en el login, o una clave con espacios no serviría. */
 export const Clave = () =>
   applyDecorators(
-    texto((v) => v.trim()),
+    Recortado(),
     // bcrypt ignora lo que pase de 72 bytes; una «ñ» ocupa dos.
-    IsByteLength(0, 72, {
-      message: 'La contraseña es demasiado larga.',
-    }),
+    ValidateBy(
+      {
+        name: 'cabeEnBcrypt',
+        validator: {
+          validate: (v: unknown) =>
+            typeof v === 'string' &&
+            Buffer.byteLength(v) <= 72 &&
+            Buffer.from(v).toString() === v,
+        },
+      },
+      {
+        message:
+          'La contraseña es demasiado larga o tiene caracteres no válidos.',
+      },
+    ),
     IsStrongPassword(
       { minLength: 8, minSymbols: 0 },
       {

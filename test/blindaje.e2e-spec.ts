@@ -59,8 +59,12 @@ describe('registro', () => {
     }
     await alta('fuerte@example.test', 'Abcdefg1').expect(201);
     // bcrypt ignora lo que pase de 72: aceptarlo daría una clave distinta.
-    for (const larga of ['Aa1' + 'x'.repeat(70), 'Aa1' + 'ñ'.repeat(35)]) {
-      await alta('larga@example.test', larga).expect(400);
+    for (const mala of [
+      'Aa1' + 'x'.repeat(70),
+      'Aa1' + 'ñ'.repeat(35),
+      'Abcdef1\ud800',
+    ]) {
+      await alta('larga@example.test', mala).expect(400);
     }
     await e
       .pedir('patch', `/users/${ana.id}`, ana, { password: 'abcdefgh' })
