@@ -6,11 +6,14 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcrypt';
-import { Repository } from 'typeorm';
+import { Raw, Repository } from 'typeorm';
 import { Role } from 'src/auth/enums/role.enum';
 import type { ActiveUserInterface } from 'src/common/interfaces/active-user.interface';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { User } from './entities/user.entity';
+
+const sinMayusculas = (email: string) =>
+  Raw((columna) => `LOWER(${columna}) = LOWER(:email)`, { email });
 
 interface NewUser {
   name: string;
@@ -57,7 +60,10 @@ export class UsersService {
     const user = await this.findOne(id, actor);
     if (dto.name) user.name = dto.name;
     if (dto.email && dto.email !== user.email) {
-      await this.assertEmailFree(dto.email);
+      // Cambiar solo las mayúsculas del propio correo no choca con nadie.
+      if (dto.email !== user.email.toLowerCase()) {
+        await this.assertEmailFree(dto.email);
+      }
       user.email = dto.email;
     }
     const role = dto.role ?? dto.rol;
@@ -68,7 +74,10 @@ export class UsersService {
       name,
       email,
       role: user.role,
-      ...(dto.password && { password: await bcrypt.hash(dto.password, 10) }),
+      ...(dto.password && {
+        password: await bcrypt.hash(dto.password, 10),
+        sesion: () => 'sesion + 1',
+      }),
     });
     return { id: userId, name, email, role: user.role };
   }
@@ -83,15 +92,29 @@ export class UsersService {
     return this.usersRepository.findOneBy({ id });
   }
 
-  findOneByEmailWithPassword(email: string) {
+  /** Lo que necesita el guard en cada petición. */
+  findParaSesion(id: number) {
     return this.usersRepository.findOne({
-      where: { email },
-      select: ['id', 'name', 'email', 'password', 'role'],
+      where: { id },
+      select: ['id', 'name', 'email', 'role', 'sesion'],
     });
   }
 
+  /**
+   * Los registrados antes de guardar el correo en minúsculas pueden tener dos
+   * cuentas que solo difieren en eso: gana la que coincide exactamente.
+   */
+  async findOneByEmailWithPassword(email: string) {
+    const candidatos = await this.usersRepository.find({
+      where: { email: sinMayusculas(email) },
+      select: ['id', 'name', 'email', 'password', 'role', 'sesion'],
+    });
+    if (candidatos.length === 1) return candidatos[0];
+    return candidatos.find((u) => u.email === email) ?? null;
+  }
+
   private async assertEmailFree(email: string) {
-    if (await this.usersRepository.existsBy({ email })) {
+    if (await this.usersRepository.existsBy({ email: sinMayusculas(email) })) {
       throw new BadRequestException('Email already exists');
     }
   }

@@ -1,4 +1,5 @@
-import { IsInt, IsNotEmpty, IsNumber, IsString, IsPositive, IsOptional } from 'class-validator';
+import { IsInt, IsNotEmpty, IsNumber, IsString, IsPositive, IsOptional, Max } from 'class-validator';
+import { IMPORTE_MAXIMO } from 'src/common/dto-comunes';
 
 export class CreatePresupuestoDto {
   @IsString()
@@ -11,6 +12,7 @@ export class CreatePresupuestoDto {
 
   @IsNumber()
   @IsPositive()
+  @Max(IMPORTE_MAXIMO)
   presupuesto: number;
 
   // Relación ManyToOne con Card

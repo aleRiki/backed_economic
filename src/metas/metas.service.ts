@@ -14,6 +14,7 @@ import { Presupuesto } from 'src/presupuesto/entities/presupuesto.entity';
 import { Card } from 'src/card/entities/card.entity';
 import { Account } from 'src/accounts/entities/account.entity';
 import { AccessService } from 'src/common/access/access.service';
+import { conCreador, soloCreador } from 'src/common/access/solo-creador';
 import { bloquear } from 'src/common/access/bloquear';
 import { centavos } from 'src/common/centavos';
 import { parteDe, registrarUso, usadoDe } from 'src/presupuesto/uso';
@@ -84,6 +85,8 @@ export class MetasService {
     meta.card = card;
     meta.account = account;
     meta.users = [user, ...users];
+    meta.creadorId = userId;
+    meta.fecha = dto.fecha ?? null;
 
     return this.metaRepository.save(meta);
   }
@@ -201,7 +204,9 @@ export class MetasService {
       Object.assign(meta, dto, { progreso, movido });
 
       if (dto.userIds) {
-        meta.users = await em.find(User, { where: { id: In(dto.userIds) } });
+        meta.users = await em.find(User, {
+          where: { id: In(conCreador(meta, dto.userIds)) },
+        });
       }
 
       return em.save(meta);
@@ -354,6 +359,7 @@ export class MetasService {
 
   async remove(id: number, currentUser: User) {
     const meta = await this.findOne(id, currentUser);
+    soloCreador(meta, currentUser.id);
     return this.metaRepository.remove(meta);
   }
 }

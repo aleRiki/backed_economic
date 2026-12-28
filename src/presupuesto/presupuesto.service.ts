@@ -5,6 +5,7 @@ import { EntityManager, Repository, In } from 'typeorm';
 import { Presupuesto } from './entities/presupuesto.entity';
 import { AccessService } from 'src/common/access/access.service';
 import { centavos } from 'src/common/centavos';
+import { conCreador, soloCreador } from 'src/common/access/solo-creador';
 import { bloquear } from 'src/common/access/bloquear';
 import { parteDe, registrarUso, usadoDe } from './uso';
 import { User } from 'src/users/entities/user.entity';
@@ -48,6 +49,7 @@ export class PresupuestoService {
       porcentajeCumplido: 0,
       card: card,
       users: users,
+      creadorId: currentUser.id,
     });
 
     return this.presupuestoRepository.save(presupuesto);
@@ -93,7 +95,7 @@ export class PresupuestoService {
 
       if (dto.userIds) {
         presupuesto.users = await em.find(User, {
-          where: { id: In(dto.userIds) },
+          where: { id: In(conCreador(presupuesto, dto.userIds)) },
         });
       }
 
@@ -131,6 +133,7 @@ export class PresupuestoService {
 
   async remove(id: number, currentUser: User) {
     const presupuesto = await this.findOne(id, currentUser);
+    soloCreador(presupuesto, currentUser.id);
     return this.presupuestoRepository.remove(presupuesto);
   }
 }

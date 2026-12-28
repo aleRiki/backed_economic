@@ -9,6 +9,7 @@ import { Transaction } from './entities/transaction.entity';
 import { Card } from 'src/card/entities/card.entity';
 import { Account } from 'src/accounts/entities/account.entity';
 import { AccessService } from 'src/common/access/access.service';
+import { IMPORTE_MAXIMO } from 'src/common/dto-comunes';
 import { centavos } from 'src/common/centavos';
 import { CreateTransactionDto } from './dto/create-transaction.dto';
 import { UpdateTransactionDto } from './dto/update-transaction.dto';
@@ -61,6 +62,9 @@ export class TransactionService {
         transactionType === TransactionType.DEPOSIT ? amount : -amount;
       card.balance = centavos(Number(card.balance) + cambio);
       card.account.balance = centavos(Number(card.account.balance) + cambio);
+      if (Math.max(card.balance, card.account.balance) > IMPORTE_MAXIMO) {
+        throw new BadRequestException('El saldo superaría el máximo admitido.');
+      }
 
       await tx.update(Card, card.id, { balance: card.balance });
       await tx.update(Account, card.account.id, {

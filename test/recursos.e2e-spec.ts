@@ -84,14 +84,18 @@ describe('tarjetas', () => {
       .expect(403);
     const otra = await e.tarjeta(beto);
     await e
-      .pedir('patch', ruta, beto, { account: otra.account.id, number: 'Z' })
+      .pedir('patch', ruta, beto, {
+        account: otra.account.id,
+        number: '4111 1111 1111 1234',
+      })
       .expect(200);
     const card = await e.db.getRepository(Card).findOneOrFail({
       where: { id: deBeto.card.id },
       relations: ['account'],
     });
     expect(card.account.id).toBe(otra.account.id);
-    expect(card.number).toBe('Z');
+    expect(card.number).toBe('1234');
+    expect(card.marca).toBe('visa');
   });
 });
 
@@ -208,5 +212,31 @@ describe('pagos', () => {
     { amount: 500, currency: 'usd' },
   ])('rechaza %j antes de llamar a Stripe', async (cuerpo) => {
     await e.pedir('post', '/pago/create-checkout', ana, cuerpo).expect(400);
+  });
+});
+
+describe('fecha de una meta', () => {
+  it('se guarda, se cambia y se quita; sin fecha queda vacía', async () => {
+    const { card } = await e.tarjeta(ana);
+    const base = { name: 'M', type: 'ahorro', amount: 10, cardId: card.id };
+    const sin = await e.pedir('post', '/metas', ana, base).expect(201);
+    expect(sin.body).toMatchObject({ fecha: null });
+    const { body } = await e
+      .pedir('post', '/metas', ana, { ...base, fecha: '2027-06-30' })
+      .expect(201);
+    const ruta = `/metas/${(body as { id: number }).id}`;
+    const fecha = async () =>
+      ((await e.pedir('get', ruta, ana)).body as { fecha: string }).fecha;
+    expect(await fecha()).toBe('2027-06-30');
+    await e.pedir('patch', ruta, ana, { name: 'Z' }).expect(200);
+    expect(await fecha()).toBe('2027-06-30');
+    await e.pedir('patch', ruta, ana, { fecha: '2028-01-01' }).expect(200);
+    expect(await fecha()).toBe('2028-01-01');
+    for (const mala of ['2027-02-30', '30/06/2027', 'mañana', 5]) {
+      await e.pedir('patch', ruta, ana, { fecha: mala }).expect(400);
+    }
+    await e.pedir('patch', ruta, ana, { fecha: null }).expect(200);
+    expect(await fecha()).toBeNull();
+    expect(await e.saldo(card.id)).toBe(100);
   });
 });

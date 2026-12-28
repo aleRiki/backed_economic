@@ -38,6 +38,7 @@ export class AuthService {
       role: user.role,
       id: user.id,
       name: user.name,
+      sesion: user.sesion,
     });
     return { token, email: user.email };
   }

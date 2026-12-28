@@ -86,11 +86,15 @@ export class AccountsService {
   async updateForUser(id: number, dto: UpdateAccountDto, userId: number) {
     const account = await this.findOneForUser(id, userId);
     const { name, type, balance, typeAccount } = dto;
+    // Reenviar el saldo que ya tenía no es cambiarlo.
+    const cambiaSaldo =
+      balance !== undefined && Number(balance) !== Number(account.balance);
+    if (cambiaSaldo) soloDuenio(account, userId);
     // Solo lo enviado: guardar la cuenta entera pisaría un gasto simultáneo.
     await this.accountsRepository.update(id, {
       name: name ?? account.name,
       type,
-      balance,
+      balance: cambiaSaldo ? balance : undefined,
       typeAccount,
     });
     return this.findOneForUser(id, userId);

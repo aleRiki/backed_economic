@@ -8,6 +8,7 @@
  */
 import * as bcrypt from 'bcrypt';
 import { DataSource } from 'typeorm';
+import { conBase } from './con-base';
 
 const HASH_BCRYPT = '^\\$2[aby]\\$[0-9]{2}\\$[./A-Za-z0-9]{53}$';
 
@@ -34,35 +35,11 @@ export async function cifrarClavesEnTextoPlano(
   });
 }
 
-async function main() {
-  const aplicar = process.argv.includes('--aplicar');
-  const db = await new DataSource({
-    type: 'postgres',
-    host: process.env.POSTGRES_HOST,
-    port: parseInt(process.env.POSTGRES_PORT || '5432', 10),
-    username: process.env.POSTGRES_USER,
-    password: process.env.POSTGRES_PASSWORD,
-    database: process.env.POSTGRES_DB,
-    ssl:
-      process.env.POSTGRES_SSL === 'true'
-        ? { rejectUnauthorized: false }
-        : false,
-  }).initialize();
-  try {
-    const n = await cifrarClavesEnTextoPlano(db, aplicar);
-    console.log(
-      aplicar
-        ? `Contraseñas cifradas: ${n}`
-        : `Contraseñas en texto plano: ${n}. Usa --aplicar para cifrarlas.`,
-    );
-  } finally {
-    await db.destroy();
-  }
-}
-
 if (require.main === module) {
-  main().catch((error: unknown) => {
-    console.error(error instanceof Error ? error.message : error);
-    process.exitCode = 1;
+  conBase(async (db, aplicar) => {
+    const n = await cifrarClavesEnTextoPlano(db, aplicar);
+    return aplicar
+      ? `Contraseñas cifradas: ${n}`
+      : `Contraseñas en texto plano: ${n}. Usa --aplicar para cifrarlas.`;
   });
 }

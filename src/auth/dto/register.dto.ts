@@ -1,12 +1,12 @@
-import { Transform } from 'class-transformer';
-import { IsEmail, IsOptional, IsString, MinLength } from 'class-validator';
+import { IsOptional, IsString, MinLength } from 'class-validator';
+import { Clave, Correo } from 'src/common/dto-comunes';
 
 export class RegisterDto {
   @IsString()
   @MinLength(1)
   name: string;
 
-  @IsEmail()
+  @Correo()
   email: string;
 
   /** La web y la app lo envían; se acepta por compatibilidad y se ignora. */
@@ -14,8 +14,6 @@ export class RegisterDto {
   @IsOptional()
   rol?: string;
 
-  @IsString()
-  @MinLength(6)
-  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @Clave()
   password: string;
 }

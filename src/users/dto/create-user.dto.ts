@@ -1,26 +1,18 @@
-import { Transform } from 'class-transformer';
-import {
-  IsEmail,
-  IsEnum,
-  IsOptional,
-  IsString,
-  IsStrongPassword,
-} from 'class-validator';
+import { IsEnum, IsOptional, IsString } from 'class-validator';
 import { Role } from 'src/auth/enums/role.enum';
+import { Clave, Correo } from 'src/common/dto-comunes';
 
 export class CreateUserDto {
   @IsString()
   name: string;
 
-  @IsEmail()
+  @Correo()
   email: string;
 
   @IsEnum(Role)
   @IsOptional()
   rol?: Role;
 
-  // Mismo recorte que el login, o una clave con espacios no serviría.
-  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
-  @IsStrongPassword()
+  @Clave()
   password: string;
 }

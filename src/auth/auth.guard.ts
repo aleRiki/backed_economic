@@ -34,15 +34,20 @@ export class AuthGuard implements CanActivate {
     if (!token) throw new UnauthorizedException();
 
     let id: number;
+    let sesion: number | undefined;
     try {
-      ({ id } = await this.jwtService.verifyAsync<{ id: number }>(token));
+      ({ id, sesion } = await this.jwtService.verifyAsync<{
+        id: number;
+        sesion?: number;
+      }>(token));
     } catch {
       throw new UnauthorizedException();
     }
 
     // El token vive un día: el usuario y su rol se leen de la base.
-    const user = id ? await this.usersService.findActive(id) : null;
-    if (!user) throw new UnauthorizedException();
+    const user = id ? await this.usersService.findParaSesion(id) : null;
+    if (!user || user.sesion !== (sesion ?? 0))
+      throw new UnauthorizedException();
     request.user = {
       id: user.id,
       name: user.name,

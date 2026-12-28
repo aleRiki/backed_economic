@@ -10,6 +10,15 @@ import { Account } from 'src/accounts/entities/account.entity';
 import { soloDuenio } from 'src/common/access/solo-duenio';
 import { CreateCardDto } from './dto/create-card.dto';
 import { UpdateCardDto } from './dto/update-card.dto';
+import { marcaDe, ultimasCuatro } from './marca';
+
+/** Lo que se guarda del número recibido: sus cuatro últimas cifras y la marca. */
+const datosDe = ({ number, marca }: UpdateCardDto, actual?: Card) => {
+  const ultimas = number ? ultimasCuatro(number) : actual?.number;
+  const deducida = number && number.length > 4 ? marcaDe(number) : null;
+  const anterior = ultimas === actual?.number ? actual?.marca : null;
+  return { number: ultimas, marca: deducida ?? marca ?? anterior ?? null };
+};
 
 @Injectable()
 export class CardService {
@@ -38,7 +47,7 @@ export class CardService {
   async createForUser(dto: CreateCardDto, userId: number) {
     const account = await this.accountForUser(dto.account, userId);
     const card = this.cardRepository.create({
-      number: dto.number,
+      ...datosDe(dto),
       account,
       balance: Number(account.balance),
     });
@@ -55,6 +64,7 @@ export class CardService {
       .select([
         'card.id',
         'card.number',
+        'card.marca',
         'card.balance',
         'account.id',
         'account.name',
@@ -92,7 +102,7 @@ export class CardService {
     }
     // Solo lo que cambia: guardar la tarjeta entera pisaría un gasto simultáneo.
     await this.cardRepository.update(id, {
-      number: dto.number || card.number,
+      ...datosDe(dto, card),
       account: { id: card.account.id },
     });
     return this.findOneForUser(id, userId);

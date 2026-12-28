@@ -137,7 +137,10 @@ describe('logs', () => {
     const { account } = await e.tarjeta(u);
     await e.pedir('get', '/accounts', u).expect(200);
     await e
-      .pedir('post', '/card', u, { number: 'N', account: account.id })
+      .pedir('post', '/card', u, {
+        number: '4111111111111111',
+        account: account.id,
+      })
       .expect(201);
     expect(espia).not.toHaveBeenCalled();
     espia.mockRestore();

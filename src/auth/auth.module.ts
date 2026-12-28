@@ -14,7 +14,7 @@ import { RolesGuard } from './guard/roles.guard';
   imports: [
     forwardRef(() => UsersModule),
     ConfigModule,
-    // Solo limita las rutas que usan ThrottlerGuard: hoy, el login.
+    // Solo limita las rutas que usan ThrottlerGuard: hoy, el login y el registro.
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 5 }]),
     JwtModule.registerAsync({
       imports: [ConfigModule],

@@ -1,7 +1,8 @@
-import { IsNumber, IsString, IsNotEmpty, IsIn, IsPositive } from 'class-validator';
+import { IsNumber, IsString, IsNotEmpty, IsIn } from 'class-validator';
 import { TransactionType } from '../enum/transaction-type.enum';
 import { TransactionCategory } from '../enum/transaction-category.enum';
 import { Transform } from 'class-transformer';
+import { Importe } from 'src/common/dto-comunes';
 
 export class CreateTransactionDto {
   @IsString()
@@ -13,8 +14,7 @@ export class CreateTransactionDto {
   @IsNotEmpty()
   @IsIn(Object.values(TransactionCategory)) 
   category: TransactionCategory;
-  @IsNumber()
-  @IsPositive()
+  @Importe()
   amount: number;
 
   @IsString()

@@ -27,6 +27,10 @@ export class User {
   @Column({ nullable: false, select: false })
   password: string;
 
+  /** Sube al cambiar la contraseña: los tokens con otro número dejan de valer. */
+  @Column({ type: 'int', default: 0, select: false })
+  sesion: number;
+
   @Column({ type: 'enum', enum: Role, default: Role.USER })
   role: Role;
 

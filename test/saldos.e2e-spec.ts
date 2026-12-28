@@ -324,6 +324,47 @@ describe('solo el dueño borra o mueve lo compartido', () => {
     await e.pedir('delete', `/accounts/${account.id}`, ana).expect(200);
   });
 
+  it('el saldo de una cuenta solo lo cambia a mano su dueño', async () => {
+    const { account } = await e.tarjeta(ana, [beto]);
+    const ruta = `/accounts/${account.id}`;
+    await e.pedir('patch', ruta, beto, { balance: 5000 }).expect(403);
+    expect(await saldoCuenta(account.id)).toBe(100);
+    // Editar otro dato reenviando el saldo que ya tenía no es cambiarlo.
+    await e.pedir('patch', ruta, beto, { name: 'Z', balance: 100 }).expect(200);
+    await e.pedir('patch', ruta, ana, { balance: 70 }).expect(200);
+    expect(await saldoCuenta(account.id)).toBe(70);
+  });
+
+  it('un presupuesto o una meta solo lo borra quien lo creó, y nadie lo expulsa', async () => {
+    const { card } = await e.tarjeta(ana, [beto]);
+    const userIds = [beto.id];
+    const p = await presupuesto(ana, card.id, { userIds });
+    const m = await crear(ana, '/metas', {
+      name: 'M',
+      type: 'ahorro',
+      amount: 10,
+      cardId: card.id,
+      userIds,
+    });
+    for (const ruta of [`/presupuesto/${p.id}`, `/metas/${m.id}`]) {
+      await e.pedir('delete', ruta, beto).expect(403);
+      await e.pedir('patch', ruta, beto, { userIds }).expect(200);
+      const { body } = await e.pedir('get', ruta, ana).expect(200);
+      const ids = (body as { users: { id: number }[] }).users.map((u) => u.id);
+      expect(ids.sort()).toEqual([ana.id, beto.id]);
+      await e.pedir('patch', ruta, ana, { userIds: [] }).expect(200);
+      await e.pedir('get', ruta, beto).expect(404);
+      await e.pedir('delete', ruta, ana).expect(200);
+    }
+  });
+
+  it('en los anteriores a guardar quién los creó, decide cualquier miembro', async () => {
+    const { card } = await e.tarjeta(ana, [beto]);
+    const p = await presupuesto(ana, card.id, { userIds: [beto.id] });
+    await e.db.getRepository(Presupuesto).update(p.id, { creador: null });
+    await e.pedir('delete', `/presupuesto/${p.id}`, beto).expect(200);
+  });
+
   it('nadie crea una tarjeta en una cuenta ajena', async () => {
     const { account } = await e.tarjeta(ana);
     await e
@@ -654,6 +695,16 @@ describe('las tareas no repiten cobros', () => {
     expect(await t.saldo()).toBe(100);
   });
 
+  it('marcarla con un importe menor no rebaja lo ya cobrado', async () => {
+    const t = await tarea();
+    await t.completar({ amount: 10 });
+    await t.editar({ isCompleted: false });
+    await t.editar({ isCompleted: true, spentAmount: 3 });
+    await t.editar({ isCompleted: false });
+    await t.completar({ amount: 10 });
+    expect(await t.saldo()).toBe(90);
+  });
+
   it('con el importe apuntado antes de completarla, lo cobra', async () => {
     const t = await tarea();
     await t.editar({ spentAmount: 10 });
@@ -821,9 +872,9 @@ describe('editar mientras entra un gasto', () => {
     expect(await saldoCuenta(account.id)).toBe(60);
     gastarTrasLeer(e.app.get(CardService, { strict: false }));
     const tarjeta = await e
-      .pedir('patch', `/card/${card.id}`, ana, { number: '9' })
+      .pedir('patch', `/card/${card.id}`, ana, { number: '9999' })
       .expect(200);
-    expect(tarjeta.body.number).toBe('9');
+    expect(tarjeta.body.number).toBe('9999');
     expect(await e.saldo(card.id)).toBe(20);
     expect(await saldoCuenta(account.id)).toBe(20);
   });

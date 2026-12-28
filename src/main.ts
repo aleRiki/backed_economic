@@ -4,10 +4,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { configureApp } from './app.setup';
 
-async function bootstrap() {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule);
-  configureApp(app);
-
+function documentar(app: NestExpressApplication) {
   const config = new DocumentBuilder()
     .setTitle('Api Economic')
     .setDescription('The Economic API description')
@@ -16,6 +13,16 @@ async function bootstrap() {
     .build();
   const document = SwaggerModule.createDocument(app, config);
   SwaggerModule.setup('docs', app, document);
+}
+
+async function bootstrap() {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  configureApp(app);
+
+  // La documentación enseña todas las rutas: en producción, solo si se pide.
+  if (process.env.NODE_ENV !== 'production' || process.env.SWAGGER === 'true') {
+    documentar(app);
+  }
 
   const port = parseInt(process.env.PORT ?? '3001', 10);
   await app.listen(port);
