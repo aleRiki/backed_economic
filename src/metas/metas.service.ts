@@ -173,12 +173,21 @@ export class MetasService {
       // La columna es entera. Lo no enviado llega como `undefined` o `null`.
       const progreso = Math.round(dto.progreso ?? meta.progreso);
       const sigueCompletada = meta.completed && dto.completed !== false;
-      const cambiaTipo = !!dto.type && dto.type !== meta.type;
 
       let movido = movidoDe(meta);
+      if (dto.type && dto.type !== meta.type) {
+        // Lo ahorrado no cuenta como gastado, ni al revés.
+        if (movido > 0) {
+          throw new BadRequestException(
+            'No se puede cambiar el tipo de una meta que ya movió dinero',
+          );
+        }
+        meta.type = dto.type;
+      }
+
       if (dto.completed === true && !meta.completed) {
         movido += await this.completar(meta, movido, currentUser.id, em);
-      } else if (typeof dto.progreso === 'number' && !sigueCompletada) {
+      } else if (progreso !== meta.progreso && !sigueCompletada) {
         movido += await this.avanzar(
           meta,
           progreso,
@@ -188,7 +197,7 @@ export class MetasService {
         );
       }
 
-      Object.assign(meta, dto, { progreso, movido: cambiaTipo ? 0 : movido });
+      Object.assign(meta, dto, { progreso, movido });
 
       if (dto.userIds) {
         meta.users = await em.find(User, { where: { id: In(dto.userIds) } });

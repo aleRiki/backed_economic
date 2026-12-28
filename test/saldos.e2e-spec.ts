@@ -3,6 +3,7 @@ import { AccountsService } from 'src/accounts/accounts.service';
 import { Account } from 'src/accounts/entities/account.entity';
 import { CardService } from 'src/card/card.service';
 import { Card } from 'src/card/entities/card.entity';
+import { Meta } from 'src/metas/entities/meta.entity';
 import { Presupuesto } from 'src/presupuesto/entities/presupuesto.entity';
 import { Transaction } from 'src/transaction/entities/transaction.entity';
 import { Entorno, Sesion } from './helpers';
@@ -379,14 +380,83 @@ describe('las metas no repiten movimientos', () => {
     );
     expect(await e.saldo(card.id)).toBe(140);
     const otra = await meta({ cardId: card.id });
-    await cambiar(
-      otra.id,
-      { progreso: 50 },
-      { progreso: 0 },
-      { progreso: 50 },
-      { completed: true },
-    );
+    await cambiar(otra.id, { progreso: 50 }, { progreso: 0 }, { progreso: 50 });
+    // Antes de completarla: completar rellena la diferencia y la taparía.
+    expect(await e.saldo(card.id)).toBe(160);
+    await cambiar(otra.id, { completed: true });
     expect(await e.saldo(card.id)).toBe(180);
+  });
+
+  it.each(['ahorro', 'gasto'])(
+    'una de %s que ya movió dinero no cambia de tipo',
+    async (type) => {
+      const { card } = await e.tarjeta(ana);
+      const p = await presupuesto(ana, card.id);
+      const recursos = { cardId: card.id, presupuestoId: p.id };
+      const otro = type === 'gasto' ? 'ahorro' : 'gasto';
+      const saldo = type === 'gasto' ? 90 : 110;
+      const m = await meta({ type, amount: 10, ...recursos });
+      await cambiar(m.id, { completed: true });
+      for (const extra of [{}, { completed: false }]) {
+        await e
+          .pedir('patch', `/metas/${m.id}`, ana, {
+            type: otro,
+            ...recursos,
+            ...extra,
+          })
+          .expect(400);
+      }
+      await cambiar(
+        m.id,
+        { type, completed: false },
+        { type, completed: true },
+      );
+      expect(await e.saldo(card.id)).toBe(saldo);
+    },
+  );
+
+  it('sin dinero movido cambia de tipo y se completa según el nuevo', async () => {
+    const { card } = await e.tarjeta(ana);
+    const p = await presupuesto(ana, card.id);
+    const m = await meta({ type: 'gasto', amount: 10, presupuestoId: p.id });
+    await cambiar(m.id, { type: 'ahorro', cardId: card.id, completed: true });
+    expect(await e.saldo(card.id)).toBe(110);
+  });
+
+  it('reenviar el mismo avance no mueve dinero aunque cambie el total', async () => {
+    const { card } = await e.tarjeta(ana);
+    const ahorro = await meta({ cardId: card.id, amount: 100 });
+    await cambiar(
+      ahorro.id,
+      { progreso: 50 },
+      { amount: 200 },
+      { name: 'x', progreso: 50 },
+    );
+    expect(await e.saldo(card.id)).toBe(150);
+    await cambiar(ahorro.id, { progreso: 60 });
+    expect(await e.saldo(card.id)).toBe(220);
+
+    const p = await presupuesto(ana, card.id, { presupuesto: 40 });
+    const g = await meta({ type: 'gasto', presupuestoId: p.id });
+    await cambiar(g.id, { progreso: 50 });
+    await e
+      .pedir('patch', `/presupuesto/${p.id}`, ana, { presupuesto: 80 })
+      .expect(200);
+    await cambiar(g.id, { name: 'x', progreso: 50 });
+    expect(await e.saldo(card.id)).toBe(200);
+  });
+
+  it('las anteriores, que no guardaban lo movido, tampoco repiten', async () => {
+    const { card } = await e.tarjeta(ana);
+    const metas = e.db.getRepository(Meta);
+    const hecha = await meta({ cardId: card.id });
+    await metas.update(hecha.id, { completed: true });
+    await cambiar(hecha.id, { completed: false }, { completed: true });
+    expect(await e.saldo(card.id)).toBe(100);
+    const media = await meta({ cardId: card.id });
+    await metas.update(media.id, { progreso: 50 });
+    await cambiar(media.id, { completed: true });
+    expect(await e.saldo(card.id)).toBe(120);
   });
 
   it('de gasto: ni al reabrirla ni al avanzarla ya completada', async () => {
@@ -462,9 +532,74 @@ describe('las metas no repiten movimientos', () => {
       presupuestoId: id,
       userIds: [beto.id],
     });
-    await e.pedir('patch', `/metas/${m.id}`, beto, { progreso: 0 }).expect(404);
+    await e
+      .pedir('patch', `/metas/${m.id}`, beto, { progreso: 10 })
+      .expect(404);
+    // Reenviar el avance que ya tenía no es un cambio.
+    await e
+      .pedir('patch', `/metas/${m.id}`, beto, { name: 'Z', progreso: 0 })
+      .expect(200);
     const p = await e.db.getRepository(Presupuesto).findOneByOrFail({ id });
     expect(p.porcentajeCumplido).toBe(50);
+  });
+});
+
+describe('las tareas no repiten cobros', () => {
+  const tarea = async () => {
+    const { card } = await e.tarjeta(ana);
+    const p = await presupuesto(ana, card.id);
+    const t = await crear(ana, '/taskt', {
+      title: 'T',
+      type: 'x',
+      presupuestoId: p.id,
+    });
+    const ruta = `/taskt/${t.id}`;
+    return {
+      saldo: () => e.saldo(card.id),
+      usado: async () =>
+        Number(
+          (await e.db.getRepository(Presupuesto).findOneByOrFail({ id: p.id }))
+            .usado,
+        ),
+      gastado: async () =>
+        Number((await e.pedir('get', ruta, ana)).body.spentAmount),
+      editar: (c: object) => e.pedir('patch', ruta, ana, c).expect(200),
+      completar: (c: object) =>
+        e.pedir('patch', `${ruta}/completed`, ana, c).expect(200),
+    };
+  };
+
+  it('al reabrirla y completarla solo cobra lo que falte', async () => {
+    const t = await tarea();
+    await t.completar({ amount: 10 });
+    await t.editar({ isCompleted: false });
+    await t.completar({ amount: 10 });
+    expect(await t.saldo()).toBe(90);
+    // Aunque se cambie a mano lo gastado.
+    await t.editar({ isCompleted: false, spentAmount: 0 });
+    await t.completar({ amount: 15 });
+    expect(await t.saldo()).toBe(85);
+    expect(await t.usado()).toBe(15);
+    // Completarla por menos no devuelve dinero: sigue constando lo cobrado.
+    await t.editar({ isCompleted: false });
+    await t.completar({ amount: 5 });
+    expect(await t.saldo()).toBe(85);
+    expect(await t.gastado()).toBe(15);
+  });
+
+  it('la marcada con un gasto aparte, como hace la web, no se cobra después', async () => {
+    const t = await tarea();
+    await t.editar({ isCompleted: true, spentAmount: 10 });
+    await t.editar({ isCompleted: false });
+    await t.completar({ amount: 10 });
+    expect(await t.saldo()).toBe(100);
+  });
+
+  it('con el importe apuntado antes de completarla, lo cobra', async () => {
+    const t = await tarea();
+    await t.editar({ spentAmount: 10 });
+    await t.completar({});
+    expect(await t.saldo()).toBe(90);
   });
 });
 

@@ -92,6 +92,11 @@ export class TasktService {
     return this.taskRepository.manager.transaction(async (em) => {
       await bloquear(em, Taskt, id);
       const task = await this.findOne(id, userId, em);
+      // La web paga con un gasto aparte y marca la tarea; las anteriores a `cobrado`
+      // tampoco lo guardan. Al reabrirlas consta aquí lo que ya se pagó.
+      if (task.isCompleted && updateTasktDto.isCompleted === false) {
+        task.cobrado ??= task.spentAmount;
+      }
       Object.assign(task, updateTasktDto);
       return em.save(task);
     });
@@ -117,6 +122,15 @@ export class TasktService {
         throw new BadRequestException('Must provide a valid spent amount');
       }
 
+      const cobrado = Number(task.cobrado ?? 0);
+      const pendiente = centavos(spentAmount - cobrado);
+      // Una tarea reabierta solo paga lo que falte, y pagar menos no devuelve dinero.
+      if (cobrado > 0 && pendiente <= 0) {
+        task.isCompleted = true;
+        task.spentAmount = cobrado;
+        return em.save(task);
+      }
+
       await bloquear(em, Presupuesto, task.presupuesto.id);
       const presupuesto = await em.findOneOrFail(Presupuesto, {
         where: { id: task.presupuesto.id },
@@ -129,7 +143,7 @@ export class TasktService {
       }
 
       const usado = usadoDe(presupuesto);
-      if (spentAmount > centavos(Number(presupuesto.presupuesto) - usado)) {
+      if (pendiente > centavos(Number(presupuesto.presupuesto) - usado)) {
         throw new BadRequestException(
           'Fondos insuficientes en el presupuesto para completar la tarea',
         );
@@ -138,7 +152,7 @@ export class TasktService {
       await this.transactionService.createForUser(
         {
           transactionType: TransactionType.WITHDRAW,
-          amount: spentAmount,
+          amount: pendiente,
           description: `Tarea completada: ${task.title}`,
           cardId: presupuesto.card.id,
           category: TransactionCategory.OTHER_EXPENSE,
@@ -147,12 +161,13 @@ export class TasktService {
         em,
       );
 
-      registrarUso(presupuesto, usado + spentAmount);
+      registrarUso(presupuesto, usado + pendiente);
       await em.save(presupuesto);
 
       task.presupuesto = presupuesto;
       task.isCompleted = true;
       task.spentAmount = spentAmount;
+      task.cobrado = spentAmount;
       return em.save(task);
     });
   }
