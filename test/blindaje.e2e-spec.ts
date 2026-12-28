@@ -1,4 +1,9 @@
 import { User } from 'src/users/entities/user.entity';
+import { Presupuesto } from 'src/presupuesto/entities/presupuesto.entity';
+import { Meta } from 'src/metas/entities/meta.entity';
+import { conBase } from 'src/scripts/con-base';
+import { readFileSync } from 'node:fs';
+import request from 'supertest';
 import { CLAVE, Entorno, Sesion } from './helpers';
 
 const NUEVA = 'Otra-Clave-De-Prueba-2';
@@ -42,11 +47,24 @@ describe('cambiar la contraseña cierra las sesiones abiertas', () => {
 
 describe('registro', () => {
   it('rechaza contraseñas débiles y explica qué falta', async () => {
-    for (const mala of ['123456', 'abcdefgh', 'Abcdefgh', 'Ab1']) {
+    for (const mala of [
+      '123456',
+      'Abcdefgh',
+      'abcdefg1',
+      'ABCDEFG1',
+      'Abcde1',
+    ]) {
       const { body } = await alta('debil@example.test', mala).expect(400);
       expect(JSON.stringify(body)).toContain('8 caracteres');
     }
     await alta('fuerte@example.test', 'Abcdefg1').expect(201);
+    // bcrypt ignora lo que pase de 72: aceptarlo daría una clave distinta.
+    for (const larga of ['Aa1' + 'x'.repeat(70), 'Aa1' + 'ñ'.repeat(35)]) {
+      await alta('larga@example.test', larga).expect(400);
+    }
+    await e
+      .pedir('patch', `/users/${ana.id}`, ana, { password: 'abcdefgh' })
+      .expect(400);
   });
 
   it('limita los intentos desde la misma IP', async () => {
@@ -79,6 +97,7 @@ describe('el email no distingue mayúsculas ni espacios', () => {
     await repo.update(ana.id, { email: 'Vieja_Ana@Example.test' });
     await entrar('Vieja_Ana@Example.test', CLAVE);
     await entrar('vieja_ana@example.test', CLAVE);
+    await alta('vieja_ana@example.test').expect(400);
     // El guion bajo no vale como comodín.
     await publica('/auth/login', {
       email: 'viejaXana@example.test',
@@ -99,6 +118,15 @@ describe('el email no distingue mayúsculas ni espacios', () => {
       const { body } = await e.pedir('get', '/auth/profile', sesion);
       expect((body as { id: number }).id).toBe(id);
     }
+    // Guardar la ficha con el propio correo no las deja iguales.
+    await e
+      .pedir('patch', `/users/${ana.id}`, ana, {
+        name: 'Ana',
+        email: 'Doble@example.test',
+      })
+      .expect(200);
+    const correos = (await repo.find()).map((u) => u.email).sort();
+    expect(correos).toEqual(['Doble@example.test', 'doble@example.test']);
   });
 });
 
@@ -127,6 +155,13 @@ describe('importes fuera de rango', () => {
     await e
       .pedir('post', '/presupuesto', ana, { ...plan, presupuesto: 1e12 })
       .expect(400);
+    // La columna del presupuesto es entera.
+    await e
+      .pedir('post', '/presupuesto', ana, { ...plan, presupuesto: 10.5 })
+      .expect(400);
+    await e
+      .pedir('patch', `/accounts/${account.id}`, ana, { balance: -1e12 })
+      .expect(400);
     await e
       .pedir('post', '/metas', ana, {
         name: 'M',
@@ -150,5 +185,76 @@ describe('cabeceras', () => {
         'max-age=',
       ) as string,
     });
+  });
+});
+
+describe('la documentación', () => {
+  const docs = (x: Entorno) => request(x.app.getHttpServer()).get('/docs');
+  afterEach(() => delete process.env.SWAGGER);
+
+  it('solo se publica si se pide con SWAGGER=true', async () => {
+    await docs(e).expect(404);
+    process.env.SWAGGER = 'true';
+    const otro = await Entorno.crear();
+    try {
+      await docs(otro).expect(200);
+    } finally {
+      await otro.app.close();
+    }
+  });
+});
+
+describe('los scripts', () => {
+  const argv = process.argv;
+  afterEach(() => (process.argv = argv));
+
+  it('solo aplican cambios con --aplicar', async () => {
+    jest.spyOn(console, 'log').mockImplementation();
+    const visto: boolean[] = [];
+    for (const extra of [[], ['--aplica'], ['--aplicar']]) {
+      process.argv = [...argv.slice(0, 2), ...extra];
+      await conBase((_db, aplicar) => {
+        visto.push(aplicar);
+        return Promise.resolve('');
+      });
+    }
+    expect(visto).toEqual([false, false, true]);
+  });
+});
+
+describe('los dos scripts', () => {
+  it.each(['cifrar-claves', 'recortar-tarjetas'])(
+    '%s pasa a la función lo que pide --aplicar, sin fijarlo',
+    (nombre) => {
+      const texto = readFileSync(`src/scripts/${nombre}.ts`, 'utf8');
+      const principal = texto.slice(texto.indexOf('require.main'));
+      expect(principal).toMatch(/conBase\(async \(db, aplicar\) =>/);
+      expect(principal).toMatch(/\(db, aplicar\);/);
+    },
+  );
+});
+
+describe('si quien creó algo se da de baja', () => {
+  it('los demás miembros pueden borrarlo', async () => {
+    const beto = await e.usuario();
+    const { card } = await e.tarjeta(ana, [beto]);
+    const comun = { name: 'P', cardId: card.id, userIds: [beto.id] };
+    const p = await e
+      .pedir('post', '/presupuesto', ana, {
+        ...comun,
+        description: 'd',
+        presupuesto: 10,
+      })
+      .expect(201);
+    const m = await e
+      .pedir('post', '/metas', ana, { ...comun, type: 'ahorro', amount: 10 })
+      .expect(201);
+    const rutas = [
+      `/presupuesto/${(p.body as Presupuesto).id}`,
+      `/metas/${(m.body as Meta).id}`,
+    ];
+    for (const r of rutas) await e.pedir('delete', r, beto).expect(403);
+    await e.pedir('delete', `/users/${ana.id}`, ana).expect(200);
+    for (const r of rutas) await e.pedir('delete', r, beto).expect(200);
   });
 });

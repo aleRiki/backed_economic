@@ -34,7 +34,7 @@ export async function recortarTarjetas(
 }
 
 if (require.main === module) {
-  conBase(async (db, aplicar) => {
+  void conBase(async (db, aplicar) => {
     const n = await recortarTarjetas(db, aplicar);
     return aplicar
       ? `Tarjetas recortadas: ${n}`

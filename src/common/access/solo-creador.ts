@@ -6,7 +6,7 @@ export function soloCreador(
   userId: number,
 ) {
   if (recurso.creadorId && recurso.creadorId !== userId) {
-    throw new ForbiddenException('Solo quien lo creó puede borrarlo.');
+    throw new ForbiddenException('Solo quien lo creó puede eliminarlo.');
   }
 }
 

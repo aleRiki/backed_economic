@@ -360,6 +360,15 @@ export class MetasService {
   async remove(id: number, currentUser: User) {
     const meta = await this.findOne(id, currentUser);
     soloCreador(meta, currentUser.id);
-    return this.metaRepository.remove(meta);
+    return this.metaRepository.manager.transaction(async (em) => {
+      // `remove` solo suelta a los miembros cargados, y los dados de baja no lo están.
+      await em
+        .createQueryBuilder()
+        .delete()
+        .from('user_metas')
+        .where('meta_id = :id', { id })
+        .execute();
+      return em.remove(meta);
+    });
   }
 }

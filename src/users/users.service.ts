@@ -9,6 +9,8 @@ import * as bcrypt from 'bcrypt';
 import { Raw, Repository } from 'typeorm';
 import { Role } from 'src/auth/enums/role.enum';
 import type { ActiveUserInterface } from 'src/common/interfaces/active-user.interface';
+import { Meta } from 'src/metas/entities/meta.entity';
+import { Presupuesto } from 'src/presupuesto/entities/presupuesto.entity';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { User } from './entities/user.entity';
 
@@ -59,11 +61,10 @@ export class UsersService {
   async update(id: number, dto: UpdateUserDto, actor: ActiveUserInterface) {
     const user = await this.findOne(id, actor);
     if (dto.name) user.name = dto.name;
-    if (dto.email && dto.email !== user.email) {
-      // Cambiar solo las mayúsculas del propio correo no choca con nadie.
-      if (dto.email !== user.email.toLowerCase()) {
-        await this.assertEmailFree(dto.email);
-      }
+    // Reenviar el propio no lo cambia: pasarlo a minúsculas podría igualarlo al de
+    // otra cuenta antigua que solo se distinga en eso.
+    if (dto.email && dto.email !== user.email.toLowerCase()) {
+      await this.assertEmailFree(dto.email);
       user.email = dto.email;
     }
     const role = dto.role ?? dto.rol;
@@ -84,7 +85,13 @@ export class UsersService {
 
   async remove(id: number, actor: ActiveUserInterface) {
     await this.findOne(id, actor);
-    return this.usersRepository.softDelete(id);
+    return this.usersRepository.manager.transaction(async (em) => {
+      // Sin quien lo creó, lo compartido pasa a gestionarlo cualquier miembro.
+      for (const recurso of [Presupuesto, Meta]) {
+        await em.update(recurso, { creadorId: id }, { creadorId: null });
+      }
+      return em.softDelete(User, id);
+    });
   }
 
   /** Usuario no borrado, sin su clave. */

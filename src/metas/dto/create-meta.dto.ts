@@ -5,7 +5,7 @@ import {
   IsOptional,
   IsIn,
   IsISO8601,
-  Length,
+  Matches,
 } from 'class-validator';
 import { Importe } from 'src/common/dto-comunes';
 
@@ -44,6 +44,6 @@ export class CreateMetaDto {
   /** Día en que se quiere cumplir, «AAAA-MM-DD»; `null` la quita. */
   @IsOptional()
   @IsISO8601({ strict: true })
-  @Length(10, 10)
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
   fecha?: string | null;
 }

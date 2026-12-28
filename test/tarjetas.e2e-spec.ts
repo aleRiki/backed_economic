@@ -63,6 +63,10 @@ describe('de una tarjeta solo se guardan la marca y las cuatro últimas cifras',
     const ruta = `/card/${id}`;
     await e.pedir('patch', ruta, ana, { number: COMPLETO }).expect(200);
     expect(await enBase(id)).toEqual({ number: '4444', marca: 'mastercard' });
+    // Otras cifras sin marca: la anterior ya no vale.
+    await e.pedir('patch', ruta, ana, { number: '9876' }).expect(200);
+    expect(await enBase(id)).toEqual({ number: '9876', marca: null });
+    await e.pedir('patch', ruta, ana, { number: COMPLETO }).expect(200);
     // Sin enviar el número, no cambia.
     await e.pedir('patch', ruta, ana, { account: cuenta }).expect(200);
     expect(await enBase(id)).toEqual({ number: '4444', marca: 'mastercard' });
@@ -88,6 +92,21 @@ describe('las guardadas antes con el número completo', () => {
       expect(text).toContain('4444');
       expect(text).not.toContain(COMPLETO);
     }
+  });
+
+  it('editarlas sin tocar el número no estorba al script', async () => {
+    const id = await antigua();
+    await e.pedir('patch', `/card/${id}`, ana, { account: cuenta }).expect(200);
+    expect((await enBase(id)).number).toBe(COMPLETO);
+    await recortarTarjetas(e.db, true);
+    expect((await enBase(id)).marca).toBe('mastercard');
+  });
+
+  it('el script conserva la marca guardada si no puede deducirla', async () => {
+    const id = await antigua('0000000000001234');
+    await e.db.query("UPDATE card SET marca = 'visa' WHERE id = $1", [id]);
+    await recortarTarjetas(e.db, true);
+    expect(await enBase(id)).toEqual({ number: '1234', marca: 'visa' });
   });
 
   it('el script las cuenta y, al aplicar, las recorta y deduce la marca', async () => {

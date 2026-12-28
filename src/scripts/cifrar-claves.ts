@@ -36,7 +36,7 @@ export async function cifrarClavesEnTextoPlano(
 }
 
 if (require.main === module) {
-  conBase(async (db, aplicar) => {
+  void conBase(async (db, aplicar) => {
     const n = await cifrarClavesEnTextoPlano(db, aplicar);
     return aplicar
       ? `Contraseñas cifradas: ${n}`

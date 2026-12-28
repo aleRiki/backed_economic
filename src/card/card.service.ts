@@ -102,7 +102,7 @@ export class CardService {
     }
     // Solo lo que cambia: guardar la tarjeta entera pisaría un gasto simultáneo.
     await this.cardRepository.update(id, {
-      ...datosDe(dto, card),
+      ...((dto.number || dto.marca) && datosDe(dto, card)),
       account: { id: card.account.id },
     });
     return this.findOneForUser(id, userId);

@@ -1,6 +1,13 @@
 import { applyDecorators } from '@nestjs/common';
 import { Transform } from 'class-transformer';
-import { IsEmail, IsNumber, IsStrongPassword, Max, Min } from 'class-validator';
+import {
+  IsByteLength,
+  IsEmail,
+  IsNumber,
+  IsStrongPassword,
+  Max,
+  Min,
+} from 'class-validator';
 
 /** Lo que cabe en las columnas `decimal(10,2)` de saldos y movimientos. */
 export const IMPORTE_MAXIMO = 99_999_999.99;
@@ -25,6 +32,10 @@ export const Correo = () =>
 export const Clave = () =>
   applyDecorators(
     texto((v) => v.trim()),
+    // bcrypt ignora lo que pase de 72 bytes; una «ñ» ocupa dos.
+    IsByteLength(0, 72, {
+      message: 'La contraseña es demasiado larga.',
+    }),
     IsStrongPassword(
       { minLength: 8, minSymbols: 0 },
       {

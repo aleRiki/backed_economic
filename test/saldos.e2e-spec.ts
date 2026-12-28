@@ -330,7 +330,21 @@ describe('solo el dueño borra o mueve lo compartido', () => {
     await e.pedir('patch', ruta, beto, { balance: 5000 }).expect(403);
     expect(await saldoCuenta(account.id)).toBe(100);
     // Editar otro dato reenviando el saldo que ya tenía no es cambiarlo.
-    await e.pedir('patch', ruta, beto, { name: 'Z', balance: 100 }).expect(200);
+    // Cambiar la moneda, o dejarla vacía, cambia lo que vale el saldo.
+    await e.pedir('patch', ruta, beto, { type: 'CUP' }).expect(403);
+    for (const type of ['', null]) {
+      await e.pedir('patch', ruta, beto, { type }).expect(400);
+      await e.pedir('patch', ruta, ana, { type }).expect(400);
+    }
+    await e.pedir('patch', ruta, beto, { typeAccount: 'personal' }).expect(403);
+    await e
+      .pedir('patch', ruta, beto, {
+        name: 'Z',
+        balance: 100,
+        type: 'USD',
+        typeAccount: 'familiar',
+      })
+      .expect(200);
     await e.pedir('patch', ruta, ana, { balance: 70 }).expect(200);
     expect(await saldoCuenta(account.id)).toBe(70);
   });
@@ -534,6 +548,16 @@ describe('las metas no repiten movimientos', () => {
       .expect(200);
     await cambiar(g.id, { name: 'x', progreso: 50 });
     expect(await e.saldo(card.id)).toBe(200);
+  });
+
+  it('subir el objetivo ajustando el avance, como hace la web, no mueve dinero', async () => {
+    const { card } = await e.tarjeta(ana);
+    const una = await meta({ cardId: card.id, amount: 100 });
+    await cambiar(una.id, { completed: true });
+    await cambiar(una.id, { amount: 1000, completed: false, progreso: 10 });
+    expect(await e.saldo(card.id)).toBe(200);
+    await cambiar(una.id, { progreso: 20 });
+    expect(await e.saldo(card.id)).toBe(300);
   });
 
   it('las anteriores, que no guardaban lo movido, tampoco repiten', async () => {

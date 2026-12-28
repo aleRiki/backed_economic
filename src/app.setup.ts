@@ -1,7 +1,19 @@
 import { ValidationPipe } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import type { NextFunction, Request, Response } from 'express';
 import { corsOrigins, trustProxyHops } from './config/env';
+
+function documentar(app: NestExpressApplication) {
+  const config = new DocumentBuilder()
+    .setTitle('Api Economic')
+    .setDescription('The Economic API description')
+    .setVersion('1.0')
+    .addBearerAuth()
+    .build();
+  const document = SwaggerModule.createDocument(app, config);
+  SwaggerModule.setup('docs', app, document);
+}
 
 /** Configuración HTTP común al arranque real y a los tests. */
 export function configureApp(app: NestExpressApplication) {
@@ -29,4 +41,6 @@ export function configureApp(app: NestExpressApplication) {
       transform: true,
     }),
   );
+  // Enseña todas las rutas: solo si se pide.
+  if (process.env.SWAGGER === 'true') documentar(app);
 }

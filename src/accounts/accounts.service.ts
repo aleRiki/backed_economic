@@ -89,7 +89,11 @@ export class AccountsService {
     // Reenviar el saldo que ya tenía no es cambiarlo.
     const cambiaSaldo =
       balance !== undefined && Number(balance) !== Number(account.balance);
-    if (cambiaSaldo) soloDuenio(account, userId);
+    // La moneda y el tipo cambian lo que vale la cuenta y quién la comparte.
+    const cambiaValor =
+      (type && type !== account.type) ||
+      (typeAccount && typeAccount !== account.typeAccount);
+    if (cambiaSaldo || cambiaValor) soloDuenio(account, userId);
     // Solo lo enviado: guardar la cuenta entera pisaría un gasto simultáneo.
     await this.accountsRepository.update(id, {
       name: name ?? account.name,

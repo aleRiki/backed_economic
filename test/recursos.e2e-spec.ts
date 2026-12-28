@@ -232,7 +232,14 @@ describe('fecha de una meta', () => {
     expect(await fecha()).toBe('2027-06-30');
     await e.pedir('patch', ruta, ana, { fecha: '2028-01-01' }).expect(200);
     expect(await fecha()).toBe('2028-01-01');
-    for (const mala of ['2027-02-30', '30/06/2027', 'mañana', 5]) {
+    for (const mala of [
+      '2027-02-30',
+      '30/06/2027',
+      '2027-W10-1',
+      '2027-06-30T10:00:00Z',
+      'mañana',
+      5,
+    ]) {
       await e.pedir('patch', ruta, ana, { fecha: mala }).expect(400);
     }
     await e.pedir('patch', ruta, ana, { fecha: null }).expect(200);

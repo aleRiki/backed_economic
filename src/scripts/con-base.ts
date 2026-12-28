@@ -23,7 +23,7 @@ export function conBase(
       await db.destroy();
     }
   };
-  ejecutar().catch((error: unknown) => {
+  return ejecutar().catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;
   });

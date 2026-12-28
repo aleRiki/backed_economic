@@ -18,8 +18,10 @@ describe('marcaDe', () => {
     ['6200000000000005', 'unionpay'],
     ['6759649826438453', 'maestro'],
     ['5018000000000009', 'maestro'],
+    ['9204000000000000', 'cubana'],
     ['9205000000000000', 'cubana'],
     ['9225000000000000', 'cubana'],
+    ['9235000000000000', 'cubana'],
   ])('%s es %s', (numero, marca) => expect(marcaDe(numero)).toBe(marca));
 
   it.each([
