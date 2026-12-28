@@ -1,0 +1,104 @@
+import * as bcrypt from 'bcrypt';
+import { Role } from 'src/auth/enums/role.enum';
+import { cifrarClavesEnTextoPlano } from 'src/scripts/cifrar-claves';
+import { User } from 'src/users/entities/user.entity';
+import { CLAVE, Entorno } from './helpers';
+
+let e: Entorno;
+beforeAll(async () => (e = await Entorno.crear()));
+beforeEach(() => e.limpiar());
+afterAll(() => e?.app.close());
+
+const guardado = (id: number) =>
+  e.db.getRepository(User).findOneOrFail({
+    where: { id },
+    select: ['id', 'name', 'email', 'role', 'password'],
+  });
+
+it('la lista solo muestra id, nombre y email', async () => {
+  const u = await e.usuario();
+  const { body } = await e.pedir('get', '/users', u).expect(200);
+  expect(body).toEqual([{ id: u.id, email: u.email, name: 'Usuario 1' }]);
+});
+
+it('un usuario ve, edita y borra solo su perfil', async () => {
+  const [a, b] = [await e.usuario(), await e.usuario()];
+  await e.pedir('get', `/users/${b.id}`, a).expect(403);
+  await e.pedir('patch', `/users/${b.id}`, a, { name: 'x' }).expect(403);
+  await e.pedir('delete', `/users/${b.id}`, a).expect(403);
+  const { body } = await e.pedir('get', `/users/${a.id}`, a).expect(200);
+  expect(body).toMatchObject({ id: a.id, email: a.email, role: 'user' });
+  await e.pedir('patch', `/users/${a.id}`, a, { name: 'Nuevo' }).expect(200);
+  expect((await guardado(a.id)).name).toBe('Nuevo');
+  await e.pedir('delete', `/users/${a.id}`, a).expect(200);
+});
+
+it('un usuario no puede cambiarse el rol, pero el resto se guarda', async () => {
+  const u = await e.usuario();
+  // La app móvil envía `role` al editar el perfil.
+  await e
+    .pedir('patch', `/users/${u.id}`, u, { name: 'Nuevo', role: 'admin' })
+    .expect(200);
+  await e.pedir('patch', `/users/${u.id}`, u, { rol: 'admin' }).expect(200);
+  expect(await guardado(u.id)).toMatchObject({ name: 'Nuevo', role: 'user' });
+});
+
+it('un administrador gestiona a los demás', async () => {
+  const [admin, u] = [await e.usuario(Role.ADMIN), await e.usuario()];
+  await e
+    .pedir('patch', `/users/${u.id}`, admin, { role: 'admin' })
+    .expect(200);
+  expect((await guardado(u.id)).role).toBe(Role.ADMIN);
+  await e
+    .pedir('patch', `/users/${u.id}`, admin, { role: 'inventado' })
+    .expect(400);
+  await e.pedir('delete', `/users/${u.id}`, admin).expect(200);
+});
+
+it('crear usuarios es cosa de administradores y no devuelve la clave', async () => {
+  const [admin, u] = [await e.usuario(Role.ADMIN), await e.usuario()];
+  const nuevo = {
+    name: 'N',
+    email: 'n@example.test',
+    rol: 'user',
+    password: CLAVE,
+  };
+  await e.pedir('post', '/users', u, nuevo).expect(403);
+  const { body } = await e.pedir('post', '/users', admin, nuevo).expect(201);
+  expect(body.password).toBeUndefined();
+  const { password } = await guardado(body.id);
+  expect(await bcrypt.compare(CLAVE, password)).toBe(true);
+});
+
+it('cifra la clave al editarla', async () => {
+  const u = await e.usuario();
+  const nueva = 'Otra-Clave-Larga-2';
+  const { body } = await e
+    .pedir('patch', `/users/${u.id}`, u, { password: nueva })
+    .expect(200);
+  expect(JSON.stringify(body)).not.toContain(nueva);
+  const { password } = await guardado(u.id);
+  expect(await bcrypt.compare(nueva, password)).toBe(true);
+});
+
+it('no deja tomar el email de otro usuario', async () => {
+  const [a, b] = [await e.usuario(), await e.usuario()];
+  await e.pedir('patch', `/users/${a.id}`, a, { email: b.email }).expect(400);
+  await e.pedir('patch', `/users/${a.id}`, a, { email: a.email }).expect(200);
+});
+
+it('el script cifra solo las claves en texto plano y solo si se aplica', async () => {
+  const [a, b] = [await e.usuario(), await e.usuario()];
+  const repo = e.db.getRepository(User);
+  await repo.update(a.id, { password: 'En-Texto-Plano-1' });
+  const antes = (await guardado(b.id)).password;
+
+  expect(await cifrarClavesEnTextoPlano(e.db, false)).toBe(1);
+  expect((await guardado(a.id)).password).toBe('En-Texto-Plano-1');
+
+  expect(await cifrarClavesEnTextoPlano(e.db, true)).toBe(1);
+  const { password } = await guardado(a.id);
+  expect(await bcrypt.compare('En-Texto-Plano-1', password)).toBe(true);
+  expect((await guardado(b.id)).password).toBe(antes);
+  expect(await cifrarClavesEnTextoPlano(e.db, true)).toBe(0);
+});

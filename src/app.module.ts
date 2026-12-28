@@ -9,7 +9,7 @@ import { ConfigModule } from '@nestjs/config';
 import { TransactionModule } from './transaction/transaction.module';
 import { TascambModule } from './tascamb/tascamb.module';
 
-import { PagoController } from './pago/pago.controller';
+import { AccessModule } from './common/access/access.module';
 import { PagoModule } from './pago/pago.module';
 import { TasktModule } from './taskt/taskt.module';
 import { BudgetModule } from './budget/budget.module';
@@ -18,6 +18,7 @@ import { PresupuestoModule } from './presupuesto/presupuesto.module';
 import { TaskTypeModule } from './task-type/task-type.module';
 @Module({
   imports: [
+    AccessModule,
     UsersModule,
     AccountsModule,
     BankModule,

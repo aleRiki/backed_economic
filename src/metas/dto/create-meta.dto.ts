@@ -3,11 +3,11 @@ import {
   IsNotEmpty,
   IsString,
   IsOptional,
-  IsNumber,
   IsIn,
-  Min,
-  IsPositive,
+  IsISO8601,
+  Matches,
 } from 'class-validator';
+import { Importe } from 'src/common/dto-comunes';
 
 export class CreateMetaDto {
   @IsString()
@@ -22,9 +22,7 @@ export class CreateMetaDto {
   @IsIn(['gasto', 'ahorro'])
   type: 'gasto' | 'ahorro';
 
-  @IsNumber()
-  @IsPositive()
-  @Min(0)
+  @Importe()
   amount: number;
 
   @IsInt()
@@ -42,4 +40,10 @@ export class CreateMetaDto {
   @IsInt({ each: true })
   @IsOptional()
   userIds?: number[];
+
+  /** Día en que se quiere cumplir, «AAAA-MM-DD»; `null` la quita. */
+  @IsOptional()
+  @IsISO8601({ strict: true })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  fecha?: string | null;
 }

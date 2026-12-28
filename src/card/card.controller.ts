@@ -22,7 +22,6 @@ export class CardController {
   @Post()
   @Auth(Role.USER)
   create(@Body() createCardDto: CreateCardDto, @ActiveUser() user: any) {
-    console.log('user', user);
     return this.cardService.createForUser(createCardDto, user.id);
   }
   @Auth(Role.USER)

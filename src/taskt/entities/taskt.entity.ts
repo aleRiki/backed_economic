@@ -29,6 +29,10 @@ export class Taskt {
   @Column({ type: 'decimal', precision: 12, scale: 2, default: 0 })
   spentAmount: number;
 
+  /** Lo ya pagado por la tarea; `spentAmount` no sirve porque se puede editar. */
+  @Column({ type: 'decimal', precision: 12, scale: 2, nullable: true })
+  cobrado: number | null;
+
   @ManyToOne(() => Presupuesto, { nullable: true, onDelete: 'SET NULL' })
   presupuesto: Presupuesto | null;
 

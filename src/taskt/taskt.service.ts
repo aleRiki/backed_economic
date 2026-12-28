@@ -1,15 +1,29 @@
-import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  ForbiddenException,
+  BadRequestException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import { Taskt } from './entities/taskt.entity';
 import { User } from 'src/users/entities/user.entity';
 import { Presupuesto } from 'src/presupuesto/entities/presupuesto.entity';
-import { Card } from 'src/card/entities/card.entity';
+import { AccessService } from 'src/common/access/access.service';
+import { bloquear } from 'src/common/access/bloquear';
+import { centavos } from 'src/common/centavos';
+import { registrarUso, usadoDe } from 'src/presupuesto/uso';
 import { CreateTasktDto } from './dto/create-taskt.dto';
 import { UpdateTasktDto } from './dto/update-taskt.dto';
 import { TransactionService } from 'src/transaction/transaction.service';
 import { TransactionType } from 'src/transaction/enum/transaction-type.enum';
 import { TransactionCategory } from 'src/transaction/enum/transaction-category.enum';
+
+/** Lo ya pagado por la tarea: así reabrirla no lo cobra otra vez. */
+function cobradoDe(task: Taskt) {
+  // Las anteriores a `cobrado` solo guardan lo gastado.
+  return Number(task.cobrado ?? (task.isCompleted ? task.spentAmount : 0));
+}
 
 @Injectable()
 export class TasktService {
@@ -18,22 +32,20 @@ export class TasktService {
     private taskRepository: Repository<Taskt>,
     @InjectRepository(User)
     private userRepository: Repository<User>,
-    @InjectRepository(Presupuesto)
-    private presupuestoRepository: Repository<Presupuesto>,
-    @InjectRepository(Card)
-    private cardRepository: Repository<Card>,
+    private access: AccessService,
     private transactionService: TransactionService,
   ) {}
 
   async create(dto: CreateTasktDto, creatorId: number) {
-    const creator = await this.userRepository.findOne({ where: { id: creatorId } });
+    const creator = await this.userRepository.findOne({
+      where: { id: creatorId },
+    });
     if (!creator) throw new NotFoundException('Creator not found');
 
-    const presupuesto = await this.presupuestoRepository.findOne({
-      where: { id: dto.presupuestoId },
-      relations: ['card'],
-    });
-    if (!presupuesto) throw new NotFoundException('Presupuesto not found');
+    const presupuesto = await this.access.presupuesto(
+      dto.presupuestoId,
+      creatorId,
+    );
 
     const usersToAssign = [creator];
     if (dto.userIds && dto.userIds.length > 0) {
@@ -65,8 +77,12 @@ export class TasktService {
       .getMany();
   }
 
-  async findOne(id: number, userId: number) {
-    const task = await this.taskRepository.findOne({
+  async findOne(
+    id: number,
+    userId: number,
+    em: EntityManager = this.taskRepository.manager,
+  ) {
+    const task = await em.findOne(Taskt, {
       where: { id },
       relations: ['users', 'presupuesto', 'presupuesto.card'],
     });
@@ -79,78 +95,88 @@ export class TasktService {
   }
 
   async update(id: number, updateTasktDto: UpdateTasktDto, userId: number) {
-    const task = await this.findOne(id, userId);
-    Object.assign(task, updateTasktDto);
-    return await this.taskRepository.save(task);
+    return this.taskRepository.manager.transaction(async (em) => {
+      await bloquear(em, Taskt, id);
+      const task = await this.findOne(id, userId, em);
+      // La web paga con un gasto aparte y después envía juntos la marca y el importe.
+      // Uno sin el otro no indica un pago. Lo gastado antes admitía negativos: el 0
+      // de `pagado` impide que consten como cobrado.
+      const { isCompleted, spentAmount } = updateTasktDto;
+      const pagado = isCompleted ? (spentAmount ?? 0) : 0;
+      const cobrado = Math.max(cobradoDe(task), pagado);
+      Object.assign(task, updateTasktDto, { cobrado });
+      return em.save(task);
+    });
   }
 
+  /** Cobro, presupuesto y tarea se guardan juntos: si algo falla, nada cambia. */
   async markAsCompleted(id: number, userId: number, amount?: number) {
-    console.log('📥 markAsCompleted llamado:', { id, userId, amount });
+    return this.taskRepository.manager.transaction(async (em) => {
+      await bloquear(em, Taskt, id);
+      const task = await this.findOne(id, userId, em);
 
-    const task = await this.findOne(id, userId);
-    console.log('📦 Tarea encontrada:', {
-      id: task.id,
-      title: task.title,
-      isCompleted: task.isCompleted,
-      presupuestoId: task.presupuesto?.id,
-      presupuestoNombre: task.presupuesto?.name,
-      presupuestoTotal: task.presupuesto?.presupuesto,
-      porcentajeCumplido: task.presupuesto?.porcentajeCumplido,
-      cardId: task.presupuesto?.card?.id,
+      if (task.isCompleted) {
+        throw new BadRequestException('Task is already completed');
+      }
+
+      if (!task.presupuesto) {
+        throw new BadRequestException('This task has no associated budget');
+      }
+
+      const spentAmount =
+        amount !== undefined ? amount : Number(task.spentAmount);
+      if (spentAmount <= 0) {
+        throw new BadRequestException('Must provide a valid spent amount');
+      }
+
+      const cobrado = cobradoDe(task);
+      const pendiente = centavos(spentAmount - cobrado);
+      // Una tarea reabierta solo paga lo que falte, y pagar menos no devuelve dinero.
+      if (cobrado > 0 && pendiente <= 0) {
+        task.isCompleted = true;
+        task.spentAmount = cobrado;
+        return em.save(task);
+      }
+
+      await bloquear(em, Presupuesto, task.presupuesto.id);
+      const presupuesto = await em.findOneOrFail(Presupuesto, {
+        where: { id: task.presupuesto.id },
+        relations: ['card'],
+      });
+      if (!presupuesto.card) {
+        throw new BadRequestException(
+          'The budget associated with this task has no card',
+        );
+      }
+
+      const usado = usadoDe(presupuesto);
+      if (pendiente > centavos(Number(presupuesto.presupuesto) - usado)) {
+        throw new BadRequestException(
+          'Fondos insuficientes en el presupuesto para completar la tarea',
+        );
+      }
+
+      await this.transactionService.createForUser(
+        {
+          transactionType: TransactionType.WITHDRAW,
+          amount: pendiente,
+          description: `Tarea completada: ${task.title}`,
+          cardId: presupuesto.card.id,
+          category: TransactionCategory.OTHER_EXPENSE,
+        },
+        userId,
+        em,
+      );
+
+      registrarUso(presupuesto, usado + pendiente);
+      await em.save(presupuesto);
+
+      task.presupuesto = presupuesto;
+      task.isCompleted = true;
+      task.spentAmount = spentAmount;
+      task.cobrado = spentAmount;
+      return em.save(task);
     });
-
-    if (task.isCompleted) {
-      throw new BadRequestException('Task is already completed');
-    }
-
-    if (!task.presupuesto) {
-      throw new BadRequestException('This task has no associated budget');
-    }
-
-    const spentAmount = amount !== undefined ? amount : Number(task.spentAmount);
-    console.log('💰 spentAmount calculado:', { spentAmount, amountReceived: amount, taskSpentAmount: task.spentAmount });
-    if (spentAmount <= 0) {
-      throw new BadRequestException('Must provide a valid spent amount');
-    }
-
-    const card = task.presupuesto.card;
-    if (!card) {
-      throw new BadRequestException('The budget associated with this task has no card');
-    }
-
-    const budgetTotal = Number(task.presupuesto.presupuesto) || 0;
-    const porcentaje = Number(task.presupuesto.porcentajeCumplido) || 0;
-    const usedAmount = (porcentaje / 100) * budgetTotal;
-    const remaining = budgetTotal - usedAmount;
-    console.log('📊 Chequeo de fondos:', {
-      budgetTotal,
-      porcentaje,
-      usedAmount,
-      remaining,
-      spentAmount,
-      sufice: spentAmount <= remaining,
-    });
-    if (spentAmount > remaining) {
-      console.log('❌ Fondos insuficientes');
-      throw new BadRequestException('Fondos insuficientes en el presupuesto para completar la tarea');
-    }
-
-    await this.transactionService.create({
-      transactionType: TransactionType.WITHDRAW,
-      amount: spentAmount,
-      description: `Tarea completada: ${task.title}`,
-      cardId: card.id,
-      category: TransactionCategory.OTHER_EXPENSE,
-      skipBalanceCheck: true,
-    });
-
-    const newUsed = usedAmount + spentAmount;
-    task.presupuesto.porcentajeCumplido = budgetTotal > 0 ? (newUsed / budgetTotal) * 100 : 0;
-    await this.presupuestoRepository.save(task.presupuesto);
-
-    task.isCompleted = true;
-    task.spentAmount = spentAmount;
-    return this.taskRepository.save(task);
   }
 
   async remove(id: number, userId: number) {
