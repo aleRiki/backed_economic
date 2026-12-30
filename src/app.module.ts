@@ -10,6 +10,7 @@ import { TransactionModule } from './transaction/transaction.module';
 import { TascambModule } from './tascamb/tascamb.module';
 
 import { AccessModule } from './common/access/access.module';
+import { IdentidadModule } from './identidad/identidad.module';
 import { EmpresaModule } from './empresa/empresa.module';
 import { PagoModule } from './pago/pago.module';
 import { TasktModule } from './taskt/taskt.module';
@@ -20,6 +21,7 @@ import { TaskTypeModule } from './task-type/task-type.module';
 @Module({
   imports: [
     AccessModule,
+    IdentidadModule,
     UsersModule,
     AccountsModule,
     BankModule,

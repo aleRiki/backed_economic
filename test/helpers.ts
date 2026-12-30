@@ -54,7 +54,7 @@ export class Entorno {
     );
   }
 
-  async usuario(role: Role = Role.USER): Promise<Sesion> {
+  async usuario(role: Role = Role.USER, comun?: string): Promise<Sesion> {
     const email = `u${++this.n}@example.test`;
     const user = await this.db.getRepository(User).save({
       name: `Usuario ${this.n}`,
@@ -64,7 +64,7 @@ export class Entorno {
     });
     const token = await this.app
       .get(JwtService, { strict: false })
-      .signAsync({ id: user.id, email, name: user.name, role });
+      .signAsync({ id: user.id, email, name: user.name, role, comun });
     return { id: user.id, email, token };
   }
 

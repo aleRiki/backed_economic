@@ -1,7 +1,6 @@
 import { Controller, Get, Param, ParseIntPipe, Query } from '@nestjs/common';
 import { IsOptional, Matches } from 'class-validator';
-import { ActiveUser } from 'src/common/active-user/active-user.decorator';
-import type { ActiveUserInterface } from 'src/common/interfaces/active-user.interface';
+import { SesionComun } from 'src/identidad/sesion-comun.decorator';
 import { EmpresaService } from './empresa.service';
 
 class ConsultaMesDto {
@@ -18,16 +17,16 @@ export class EmpresaController {
   constructor(private readonly empresa: EmpresaService) {}
 
   @Get()
-  listar(@ActiveUser() { id }: ActiveUserInterface) {
-    return this.empresa.listar(id);
+  listar(@SesionComun() sesion?: string) {
+    return this.empresa.listar(sesion);
   }
 
   @Get(':id')
   ver(
     @Param('id', ParseIntPipe) empresaId: number,
     @Query() { mes }: ConsultaMesDto,
-    @ActiveUser() { id }: ActiveUserInterface,
+    @SesionComun() sesion?: string,
   ) {
-    return this.empresa.ver(id, empresaId, mes);
+    return this.empresa.ver(empresaId, mes, sesion);
   }
 }

@@ -10,13 +10,22 @@ describe('empresa', () => {
   let e: Entorno;
   let ana: Sesion;
   let almacen: Server;
-  let recibido: { url: string; clave?: string }[];
+  let recibido: { url: string; clave?: string; sesion?: unknown }[];
   let responde: { estado: number; cuerpo: string };
 
   beforeAll(async () => {
     e = await Entorno.crear();
     almacen = createServer((req, res) => {
-      recibido.push({ url: req.url ?? '', clave: req.headers.authorization });
+      if (req.url === '/identidad/v1/sesiones') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end('{"valida":true,"unida":true}');
+        return;
+      }
+      recibido.push({
+        url: req.url ?? '',
+        clave: req.headers.authorization,
+        sesion: req.headers['x-sesion'],
+      });
       if (responde.estado === 0) return; // no contesta
       res.writeHead(responde.estado, { 'content-type': 'application/json' });
       res.end(responde.cuerpo);
@@ -27,13 +36,18 @@ describe('empresa', () => {
   });
   beforeEach(async () => {
     await e.limpiar();
-    ana = await e.usuario();
+    ana = await e.usuario(undefined, 'sesion-de-ana');
     recibido = [];
     responde = { estado: 200, cuerpo: JSON.stringify(EMPRESAS) };
     const { port } = almacen.address() as AddressInfo;
-    process.env.ALMACEN_URL = `http://127.0.0.1:${port}/`;
-    process.env.ALMACEN_CLAVE_EMPRESA = CLAVE;
-    process.env.ALMACEN_ESPERA_MS = '300';
+    process.env.STARBOARD_URL = `http://127.0.0.1:${port}/`;
+    process.env.STARBOARD_CLAVE = CLAVE;
+    process.env.STARBOARD_ESPERA_MS = '300';
+  });
+  afterEach(() => {
+    delete process.env.STARBOARD_URL;
+    delete process.env.STARBOARD_CLAVE;
+    delete process.env.STARBOARD_ESPERA_MS;
   });
   afterAll(async () => {
     almacen.closeAllConnections();
@@ -54,8 +68,9 @@ describe('empresa', () => {
     expect(body).toEqual(EMPRESAS.empresas);
     expect(recibido).toEqual([
       {
-        url: `/almacen/v1/empresas?persona=${ana.id}`,
+        url: '/almacen/v1/empresas',
         clave: `Bearer ${CLAVE}`,
+        sesion: 'sesion-de-ana',
       },
     ]);
   });
@@ -68,8 +83,8 @@ describe('empresa', () => {
     await e.pedir('get', '/empresa/1', ana).expect(200);
     expect(body).toEqual({ moneda: 'UYU' });
     expect(recibido.map(({ url }) => url)).toEqual([
-      `/almacen/v1/empresas/1?persona=${ana.id}&desde=2028-02-01&hasta=2028-02-29`,
-      `/almacen/v1/empresas/1?persona=${ana.id}`,
+      `/almacen/v1/empresas/1?desde=2028-02-01&hasta=2028-02-29`,
+      `/almacen/v1/empresas/1`,
     ]);
   });
 
@@ -108,7 +123,7 @@ describe('empresa', () => {
     },
   );
 
-  it.each(['ALMACEN_URL', 'ALMACEN_CLAVE_EMPRESA'])(
+  it.each(['STARBOARD_URL', 'STARBOARD_CLAVE'])(
     'sin %s la función está apagada: nadie tiene empresas',
     async (variable) => {
       delete process.env[variable];
