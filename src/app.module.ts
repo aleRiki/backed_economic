@@ -10,6 +10,7 @@ import { TransactionModule } from './transaction/transaction.module';
 import { TascambModule } from './tascamb/tascamb.module';
 
 import { AccessModule } from './common/access/access.module';
+import { EmpresaModule } from './empresa/empresa.module';
 import { PagoModule } from './pago/pago.module';
 import { TasktModule } from './taskt/taskt.module';
 import { BudgetModule } from './budget/budget.module';
@@ -50,6 +51,7 @@ import { TaskTypeModule } from './task-type/task-type.module';
     MetasModule,
     PresupuestoModule,
     TaskTypeModule,
+    EmpresaModule,
   ],
 })
 export class AppModule {}
