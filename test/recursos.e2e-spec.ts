@@ -12,6 +12,7 @@ beforeEach(async () => {
   await e.limpiar();
   ana = await e.usuario();
   beto = await e.usuario();
+  await e.seConocen(ana, beto);
   admin = await e.usuario(Role.ADMIN);
 });
 afterAll(() => e?.app.close());
