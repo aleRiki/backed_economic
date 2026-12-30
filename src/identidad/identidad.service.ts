@@ -29,6 +29,8 @@ const VIGENCIA_MS = 5 * 60_000;
 const REINTENTO_MS = 30_000;
 const ESPERA_SESION_MS = 3_000;
 const MAX_SESIONES = 10_000;
+/** Tras contestar, StarboardSilver sigue despierta bastante más que esto. */
+const DESPIERTA_MS = 60_000;
 /** Lo que admite la identidad; aquí el nombre no tiene límite. */
 const MAX_NOMBRE = 200;
 
@@ -44,8 +46,34 @@ export class IdentidadService {
     { hasta: number; estado: Promise<EstadoSesion> }
   >();
 
+  private despierta?: { hasta: number; lista: Promise<boolean> };
+
   get activa() {
     return hayStarboard();
+  }
+
+  /**
+   * Si ya se puede entrar. En un servidor que se duerme, preguntar lo despierta. Es
+   * pública: las visitas a la vez comparten una sola llamada.
+   */
+  lista(): Promise<boolean> {
+    if (!this.activa) return Promise.resolve(true);
+    if (this.despierta && this.despierta.hasta > Date.now())
+      return this.despierta.lista;
+    const nueva = {
+      hasta: Infinity,
+      lista: pedirStarboard('GET', '/health', AVISO, {
+        esperaMs: ESPERA_SESION_MS,
+      }).then(
+        ({ estado }) => estado === 200,
+        () => false,
+      ),
+    };
+    void nueva.lista.then(
+      (lista) => (nueva.hasta = lista ? Date.now() + DESPIERTA_MS : 0),
+    );
+    this.despierta = nueva;
+    return nueva.lista;
   }
 
   /** `null` si la identidad no reconoce ese correo con esa clave. */
@@ -137,6 +165,7 @@ export class IdentidadService {
   }
 
   olvidar() {
+    this.despierta = undefined;
     this.sesiones.clear();
   }
 

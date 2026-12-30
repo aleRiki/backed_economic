@@ -89,6 +89,36 @@ describe('identidad común', () => {
     await e?.app.close();
   });
 
+  describe('antes de entrar', () => {
+    const lista = async () => {
+      const r = await e.pedir('get', '/auth/lista').expect(200);
+      return r.body as unknown;
+    };
+
+    it('despierta a StarboardSilver y dice cuándo contesta', async () => {
+      responde['GET /health'] = [0, {}];
+      expect(await lista()).toEqual({ lista: false });
+      responde['GET /health'] = [503, {}];
+      expect(await lista()).toEqual({ lista: false });
+      responde['GET /health'] = [200, { status: 'ok' }];
+      expect(await lista()).toEqual({ lista: true });
+    });
+
+    it('muchas visitas a la vez son una sola llamada, y si contestó no repite', async () => {
+      responde['GET /health'] = [200, { status: 'ok' }];
+      await Promise.all([lista(), lista(), lista()]);
+      await lista();
+      expect(rutas()).toEqual(['GET /health']);
+    });
+
+    it('apagada, siempre está lista y no llama a nadie', async () => {
+      delete process.env.STARBOARD_URL;
+      delete process.env.STARBOARD_CLAVE;
+      expect(await lista()).toEqual({ lista: true });
+      expect(rutas()).toEqual([]);
+    });
+  });
+
   describe('al entrar', () => {
     it('la primera vez comprueba aquí la clave y registra a la persona', async () => {
       const { body } = (await entrar(ana.email).expect(200)) as {

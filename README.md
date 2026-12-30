@@ -23,6 +23,10 @@ Las e2e **vacían** la base que usan. Crea antes `economic_test` en el mismo Pos
 
 `GET /users` devuelve solo a quienes ya comparten algo con quien pregunta. Para compartir con alguien nuevo hay que encontrarlo antes con `POST /users/buscar` `{email}`, con su correo exacto. Un `userIds` con otra persona se rechaza en cualquier ruta.
 
+## Entrar con StarboardSilver dormido
+
+`GET /auth/lista` responde `{lista}` y, si está activada la conexión, despierta esa API. La web espera a que diga que sí antes de enviar la entrada.
+
 ## Desplegar
 
 1. Haz una copia de la base.
