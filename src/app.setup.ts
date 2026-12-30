@@ -2,7 +2,7 @@ import { ValidationPipe } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import type { NextFunction, Request, Response } from 'express';
-import { corsOrigins, trustProxyHops } from './config/env';
+import { corsOrigins, revisarStarboard, trustProxyHops } from './config/env';
 
 function documentar(app: NestExpressApplication) {
   const config = new DocumentBuilder()
@@ -17,6 +17,7 @@ function documentar(app: NestExpressApplication) {
 
 /** Configuración HTTP común al arranque real y a los tests. */
 export function configureApp(app: NestExpressApplication) {
+  revisarStarboard(process.env.STARBOARD_URL, process.env.STARBOARD_CLAVE);
   app.set('trust proxy', trustProxyHops(process.env.TRUST_PROXY_HOPS));
   app.disable('x-powered-by');
   app.use((_req: Request, res: Response, next: NextFunction) => {

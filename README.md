@@ -19,6 +19,10 @@ npm run test:e2e
 
 Las e2e **vacían** la base que usan. Crea antes `economic_test` en el mismo PostgreSQL de tu `.env`, de donde salen el host y las credenciales. Las pruebas se niegan a borrar una cuyo nombre no termine en `_test`. No ejecutes dos a la vez.
 
+## Compartir
+
+`GET /users` devuelve solo a quienes ya comparten algo con quien pregunta. Para compartir con alguien nuevo hay que encontrarlo antes con `POST /users/buscar` `{email}`, con su correo exacto. Un `userIds` con otra persona se rechaza en cualquier ruta.
+
 ## Desplegar
 
 1. Haz una copia de la base.

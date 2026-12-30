@@ -9,6 +9,7 @@ import * as bcrypt from 'bcrypt';
 import { Raw, Repository } from 'typeorm';
 import { Role } from 'src/auth/enums/role.enum';
 import type { ActiveUserInterface } from 'src/common/interfaces/active-user.interface';
+import { IdentidadService } from 'src/identidad/identidad.service';
 import { Meta } from 'src/metas/entities/meta.entity';
 import { Presupuesto } from 'src/presupuesto/entities/presupuesto.entity';
 import { UpdateUserDto } from './dto/update-user.dto';
@@ -30,6 +31,7 @@ export class UsersService {
   constructor(
     @InjectRepository(User)
     private readonly usersRepository: Repository<User>,
+    private readonly identidad: IdentidadService,
   ) {}
 
   async create({ name, email, password, role }: NewUser) {
@@ -43,7 +45,7 @@ export class UsersService {
     return { id: user.id, name, email, role };
   }
 
-  /** Lo justo para elegir con quién compartir una cuenta o un presupuesto. */
+  /** Todos, solo para un administrador. */
   findAll() {
     return this.usersRepository.find({
       select: { id: true, name: true, email: true },
@@ -63,7 +65,8 @@ export class UsersService {
     if (dto.name) user.name = dto.name;
     // Reenviar el propio no lo cambia: pasarlo a minúsculas podría igualarlo al de
     // otra cuenta antigua que solo se distinga en eso.
-    if (dto.email && dto.email !== user.email.toLowerCase()) {
+    const cambiaEmail = dto.email && dto.email !== user.email.toLowerCase();
+    if (dto.email && cambiaEmail) {
       await this.assertEmailFree(dto.email);
       user.email = dto.email;
     }
@@ -71,12 +74,20 @@ export class UsersService {
     if (role && actor.role === Role.ADMIN) user.role = this.parseRole(role);
 
     const { id: userId, name, email } = user;
+    const password = dto.password && (await bcrypt.hash(dto.password, 10));
+    // Antes que aquí: si la identidad no lo acepta, no cambia nada.
+    if (dto.name || dto.email || password)
+      await this.identidad.cambiar(userId, {
+        ...(dto.name && { nombre: name }),
+        ...(cambiaEmail && { correo: email }),
+        ...(password && { clave: password }),
+      });
     await this.usersRepository.update(userId, {
       name,
       email,
       role: user.role,
-      ...(dto.password && {
-        password: await bcrypt.hash(dto.password, 10),
+      ...(password && {
+        password,
         sesion: () => 'sesion + 1',
       }),
     });
@@ -85,6 +96,7 @@ export class UsersService {
 
   async remove(id: number, actor: ActiveUserInterface) {
     await this.findOne(id, actor);
+    await this.identidad.borrar(id);
     return this.usersRepository.manager.transaction(async (em) => {
       // Sin quien lo creó, lo compartido pasa a gestionarlo cualquier miembro.
       for (const recurso of [Presupuesto, Meta]) {
@@ -92,6 +104,14 @@ export class UsersService {
       }
       return em.softDelete(User, id);
     });
+  }
+
+  async esSuClave(id: number, clave: string): Promise<boolean> {
+    const { password } = await this.usersRepository.findOneOrFail({
+      where: { id },
+      select: ['id', 'password'],
+    });
+    return bcrypt.compare(clave, password);
   }
 
   /** Usuario no borrado, sin su clave. */
