@@ -5,6 +5,7 @@ import {
   HttpException,
   HttpStatus,
   Injectable,
+  Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { hayStarboard, pedirStarboard } from './starboard';
@@ -12,6 +13,10 @@ import { hayStarboard, pedirStarboard } from './starboard';
 export interface Entrada {
   usuario: number;
   sesion: string;
+}
+interface EntradaComun extends Entrada {
+  /** Si es la cuenta de StarboardSilver: entonces manda la clave de allí. */
+  unida: boolean;
 }
 interface EstadoSesion {
   valida: boolean;
@@ -24,6 +29,8 @@ const VIGENCIA_MS = 5 * 60_000;
 const REINTENTO_MS = 30_000;
 const ESPERA_SESION_MS = 3_000;
 const MAX_SESIONES = 10_000;
+/** Lo que admite la identidad; aquí el nombre no tiene límite. */
+const MAX_NOMBRE = 200;
 
 const AVISO =
   'Ahora no se puede comprobar tu cuenta. Inténtalo en unos minutos.';
@@ -31,6 +38,7 @@ const AVISO =
 /** La cuenta común con StarboardSilver. Apagada, economic usa solo su base. */
 @Injectable()
 export class IdentidadService {
+  private readonly registro = new Logger(IdentidadService.name);
   private readonly sesiones = new Map<
     string,
     { hasta: number; estado: Promise<EstadoSesion> }
@@ -41,27 +49,27 @@ export class IdentidadService {
   }
 
   /** `null` si la identidad no reconoce ese correo con esa clave. */
-  async entrar(correo: string, clave: string): Promise<Entrada | null> {
-    const { estado, cuerpo } = await this.pedir<Entrada>('POST', 'entradas', {
-      correo,
-      clave,
-    });
+  async entrar(correo: string, clave: string): Promise<EntradaComun | null> {
+    const { estado, cuerpo } = await this.pedir<EntradaComun>(
+      'POST',
+      'entradas',
+      { correo, clave },
+    );
     if (estado === 404 || estado === 401) return null;
     return this.aceptada(estado, cuerpo);
   }
 
-  /** `null` si esa cuenta ya estaba registrada. */
+  /** Registra o pone al día. `null` si esa cuenta está unida. */
   async registrar(persona: {
     usuario: number;
     correo: string;
     nombre: string;
     clave: string;
   }): Promise<Entrada | null> {
-    const { estado, cuerpo } = await this.pedir<Entrada>(
-      'POST',
-      'personas',
-      persona,
-    );
+    const { estado, cuerpo } = await this.pedir<Entrada>('POST', 'personas', {
+      ...persona,
+      nombre: persona.nombre.slice(0, MAX_NOMBRE),
+    });
     return estado === 409 ? null : this.aceptada(estado, cuerpo);
   }
 
@@ -87,10 +95,13 @@ export class IdentidadService {
     const { estado, cuerpo } = await this.pedir(
       'PATCH',
       `personas/${usuario}`,
-      cambios,
+      {
+        ...cambios,
+        ...(cambios.nombre && { nombre: cambios.nombre.slice(0, MAX_NOMBRE) }),
+      },
     );
-    // 404: aún no ha entrado desde que existe la identidad; se registra entonces.
-    if (estado !== 404) this.aceptada(estado, cuerpo);
+    // Un 404 es la puerta cerrada: sin guardar allí el cambio, aquí tampoco.
+    this.aceptada(estado, cuerpo);
   }
 
   async borrar(usuario: number) {
@@ -136,7 +147,11 @@ export class IdentidadService {
       AVISO,
       { cuerpo: { sesion }, esperaMs: ESPERA_SESION_MS },
     );
-    if (estado !== 200) throw new ServiceUnavailableException(AVISO);
+    if (estado !== 200) {
+      // 401 o 404: clave cambiada o quitada. Mientras dure no se notan los cortes.
+      this.registro.error(`No se comprueban las sesiones: responde ${estado}`);
+      throw new ServiceUnavailableException(AVISO);
+    }
     return cuerpo;
   }
 

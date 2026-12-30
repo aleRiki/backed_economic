@@ -39,13 +39,14 @@ export class AuthService {
       return this.pase(await this.comprobar(email, password));
 
     const entrada = await this.identidad.entrar(email, password);
-    if (entrada) {
+    if (entrada?.unida) {
       const user = await this.usersService.findParaSesion(entrada.usuario);
-      if (!user) throw new UnauthorizedException(CREDENCIALES);
-      return this.pase(user, entrada.sesion);
+      if (user) return this.pase(user, entrada.sesion);
     }
-    // Aún no está en la identidad: su clave de siempre la registra.
+    // Sin unir manda la clave de aquí: la identidad solo tiene una copia, que se
+    // queda atrás si la clave cambia mientras está apagada.
     const user = await this.comprobar(email, password);
+    if (entrada?.usuario === user.id) return this.pase(user, entrada.sesion);
     const nueva = await this.identidad.registrar({
       usuario: user.id,
       correo: user.email,
@@ -74,7 +75,7 @@ export class AuthService {
   private async comprobar(email: string, password: string) {
     const user = await this.usersService.findOneByEmailWithPassword(email);
     const valida = await bcrypt.compare(
-      password,
+      password.trim(),
       user?.password ?? this.hashSenuelo,
     );
     if (!user || !valida) throw new UnauthorizedException(CREDENCIALES);

@@ -1,4 +1,9 @@
-import { corsOrigins, requireJwtSecret, trustProxyHops } from './env';
+import {
+  corsOrigins,
+  requireJwtSecret,
+  revisarStarboard,
+  trustProxyHops,
+} from './env';
 
 describe('requireJwtSecret', () => {
   it.each([undefined, '', '   '])('impide arrancar con %j', (valor) => {
@@ -31,5 +36,30 @@ describe('trustProxyHops', () => {
   });
   it.each(['-1', '1.5', 'true'])('rechaza %j', (valor) => {
     expect(() => trustProxyHops(valor)).toThrow('TRUST_PROXY_HOPS');
+  });
+});
+
+describe('revisarStarboard', () => {
+  const clave = 'c'.repeat(32);
+  it.each([
+    [undefined, undefined],
+    ['', ' '],
+    ['https://api.prueba.test', clave],
+    ['http://localhost:3100', clave],
+    ['http://127.0.0.1:3100/', clave],
+    ['http://host.docker.internal:3100', clave],
+    ['http://starboardsilver-api:10000', clave],
+  ])('acepta %s', (url, valor) => {
+    expect(() => revisarStarboard(url, valor)).not.toThrow();
+  });
+  // A medias se apagaría sin avisar y volverían a valer las claves antiguas.
+  it.each([
+    ['https://api.prueba.test', ''],
+    [undefined, clave],
+    ['https://api.prueba.test', 'corta'],
+    ['http://api.prueba.test', clave],
+    ['api.prueba.test', clave],
+  ])('no arranca con %s', (url, valor) => {
+    expect(() => revisarStarboard(url, valor)).toThrow('STARBOARD_');
   });
 });

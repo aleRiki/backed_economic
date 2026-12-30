@@ -106,9 +106,54 @@ describe('identidad común', () => {
     });
 
     it('después manda la identidad, aunque la clave de aquí sea otra', async () => {
-      responde['POST entradas'] = [200, { usuario: ana.id, sesion: 's' }];
-      await entrar('ana@negocio.test', 'otra-clave').expect(200);
+      responde['POST entradas'] = [
+        200,
+        { usuario: ana.id, sesion: 's', unida: true },
+      ];
+      // Tal cual: StarboardSilver no recorta las suyas.
+      await entrar('ana@negocio.test', ' otra-clave ').expect(200);
+      expect(recibido).toMatchObject([
+        { ruta: 'POST entradas', cuerpo: { clave: ' otra-clave ' } },
+      ]);
+    });
+
+    it('sin unir manda la clave de aquí: la que cambió con la identidad apagada no vale', async () => {
+      responde['POST entradas'] = [
+        200,
+        { usuario: ana.id, sesion: 's', unida: false },
+      ];
+      await entrar(ana.email, 'la-anterior').expect(401);
       expect(rutas()).toEqual(['POST entradas']);
+      // La nueva, que la identidad aún no conoce, la pone al día.
+      responde['POST entradas'] = [401, {}];
+      await entrar(ana.email).expect(200);
+      expect(rutas()).toContain('POST personas');
+    });
+
+    it('si la identidad la confunde con otra cuenta, entra en la suya', async () => {
+      const otra = await e.usuario();
+      responde['POST entradas'] = [
+        200,
+        { usuario: otra.id, sesion: 's', unida: false },
+      ];
+      const { body } = (await entrar(ana.email).expect(200)) as {
+        body: { token: string };
+      };
+      expect(recibido.at(-1)).toMatchObject({
+        ruta: 'POST personas',
+        cuerpo: { usuario: ana.id },
+      });
+      const { body: perfil } = (await e.pedir('get', '/auth/profile', {
+        ...ana,
+        token: body.token,
+      })) as { body: unknown };
+      expect(perfil).toMatchObject({ id: ana.id });
+    });
+
+    it('un nombre larguísimo no le impide entrar', async () => {
+      await e.db.getRepository(User).update(ana.id, { name: 'a'.repeat(300) });
+      await entrar(ana.email).expect(200);
+      expect(recibido.at(-1)?.cuerpo.nombre).toHaveLength(200);
     });
 
     it('con la clave equivocada no registra a nadie', async () => {
@@ -173,7 +218,7 @@ describe('identidad común', () => {
       }
     });
 
-    it.each([0, 500])(
+    it.each([0, 401, 404, 500])(
       'con la identidad caída (%s) sigue en lo personal',
       async (estado) => {
         const yo = await conSesion();
@@ -273,6 +318,9 @@ describe('identidad común', () => {
 
     it.each([
       [409, 409],
+      // Allí nunca es «no está registrada»: es la puerta cerrada o mal puesta.
+      [404, 503],
+      [401, 503],
       [500, 503],
     ])(
       'si la identidad no lo acepta (%s) aquí no cambia nada',
@@ -304,6 +352,21 @@ describe('identidad común', () => {
       responde[`DELETE personas/${ana.id}`] = [200, { ok: true }];
       await e.pedir('delete', `/users/${ana.id}`, yo).expect(200);
       expect(await e.db.getRepository(User).countBy({ id: ana.id })).toBe(0);
+    });
+
+    it('el correo y el nombre nuevos llegan a la identidad', async () => {
+      const yo = await conSesion();
+      responde[`PATCH personas/${ana.id}`] = [200, { ok: true }];
+      await e
+        .pedir('patch', `/users/${ana.id}`, yo, {
+          name: 'Ana Nueva',
+          email: 'nueva@prueba.test',
+        })
+        .expect(200);
+      expect(recibido.at(-1)?.cuerpo).toEqual({
+        nombre: 'Ana Nueva',
+        correo: 'nueva@prueba.test',
+      });
     });
   });
 
