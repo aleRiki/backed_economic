@@ -44,6 +44,13 @@ export class AuthController {
     return this.authService.login(loginDto);
   }
 
+  /** La pantalla de entrada pregunta aquí hasta que StarboardSilver despierte. */
+  @Public()
+  @Get('lista')
+  async lista() {
+    return { lista: await this.identidad.lista() };
+  }
+
   /** Si puede unir su cuenta con la de StarboardSilver. */
   @Get('union')
   async union(@SesionComun() sesion?: string) {
