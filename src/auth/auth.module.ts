@@ -4,6 +4,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { requireJwtSecret } from 'src/config/env';
+import { CompartirGuard } from '../users/compartir.guard';
 import { UsersModule } from '../users/users.module';
 import { AuthController } from './auth.controller';
 import { AuthGuard } from './auth.guard';
@@ -28,9 +29,10 @@ import { RolesGuard } from './guard/roles.guard';
   controllers: [AuthController],
   providers: [
     AuthService,
-    // El orden importa: RolesGuard necesita el usuario que carga AuthGuard.
+    // El orden importa: los otros dos necesitan el usuario que carga AuthGuard.
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
+    { provide: APP_GUARD, useClass: CompartirGuard },
   ],
   exports: [JwtModule, AuthService],
 })

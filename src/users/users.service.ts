@@ -45,7 +45,7 @@ export class UsersService {
     return { id: user.id, name, email, role };
   }
 
-  /** Lo justo para elegir con quién compartir una cuenta o un presupuesto. */
+  /** Todos, solo para un administrador. */
   findAll() {
     return this.usersRepository.find({
       select: { id: true, name: true, email: true },

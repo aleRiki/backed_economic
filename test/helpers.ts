@@ -10,6 +10,7 @@ import { Account } from 'src/accounts/entities/account.entity';
 import { Role } from 'src/auth/enums/role.enum';
 import { Bank } from 'src/bank/entities/bank.entity';
 import { Card } from 'src/card/entities/card.entity';
+import { ContactosService } from 'src/users/contactos.service';
 import { User } from 'src/users/entities/user.entity';
 
 export const CLAVE = 'Clave-De-Prueba-1';
@@ -66,6 +67,13 @@ export class Entorno {
       .get(JwtService, { strict: false })
       .signAsync({ id: user.id, email, name: user.name, role, comun });
     return { id: user.id, email, token };
+  }
+
+  /** Como si se hubieran buscado por su correo: ya pueden compartir. */
+  async seConocen(a: Sesion, b: Sesion) {
+    const contactos = this.app.get(ContactosService, { strict: false });
+    await contactos.buscar(a.id, b.email);
+    await contactos.buscar(b.id, a.email);
   }
 
   /** Cuenta con saldo 100 y su tarjeta; `compartida` añade miembros. */
